@@ -244,20 +244,17 @@ ValueConverter::setAttribute(SceneObject* sceneObj, const Attribute* attribute, 
         if (_setAttributeRef<Long, long>(sceneObj, attribute, val)) return;
         break;
     case TYPE_FLOAT:
-        if (val.IsHolding<int>()) {
-            const float floatVal = static_cast<float>(val.UncheckedGet<int>());
-            sceneObj->set(AttributeKey<Float>(*attribute), floatVal);
-            return;
-        } else if (val.IsHolding<long>()) {
-            const float floatVal = static_cast<float>(val.UncheckedGet<long>());
-            sceneObj->set(AttributeKey<Float>(*attribute), floatVal);
-            return;
-        } else {
-            if (_setAttributeRef<Float, float>(sceneObj, attribute, val)) return;
-            if (_setAttribute<Float, double>(sceneObj, attribute, val)) return;
-            // handle incorrect types in Input bindings
-            if (_setAttributeRef<Float, pxr::GfVec3f>(sceneObj, attribute, val)) return;
+        {
+            std::int64_t int64Val = 0;
+            if (_extractIntegral64(val, &int64Val)) {
+                sceneObj->set(AttributeKey<Float>(*attribute), static_cast<Float>(int64Val));
+                return;
+            }
         }
+        if (_setAttributeRef<Float, float>(sceneObj, attribute, val)) return;
+        if (_setAttribute<Float, double>(sceneObj, attribute, val)) return;
+        // handle incorrect types in Input bindings
+        if (_setAttributeRef<Float, pxr::GfVec3f>(sceneObj, attribute, val)) return;
         break;
     case TYPE_DOUBLE:
         if (_setAttributeRef<Double, double>(sceneObj, attribute, val)) return;

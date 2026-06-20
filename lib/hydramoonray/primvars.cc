@@ -78,6 +78,62 @@ namespace {
         }
     }
 
+    // Houdini can deliver a scalar moonray: setting as an array with one element
+    template <typename T>
+    bool extractSingleElementArray(const VtValue& value, VtValue* out)
+    {
+        if (!value.IsHolding<VtArray<T>>()) {
+            return false;
+        }
+
+        const VtArray<T>& array = value.UncheckedGet<VtArray<T>>();
+        if (array.size() != 1) {
+            return false;
+        }
+
+        *out = VtValue(array[0]);
+        return true;
+    }
+
+    bool unwrapScalarPrimvarOverride(AttributeType type,
+                                     const VtValue& value,
+                                     VtValue* out)
+    {
+        switch (type) {
+        case TYPE_BOOL:
+            return extractSingleElementArray<bool>(value, out) ||
+                   extractSingleElementArray<int>(value, out) ||
+                   extractSingleElementArray<long>(value, out) ||
+                   extractSingleElementArray<long long>(value, out);
+        case TYPE_INT:
+            return extractSingleElementArray<int>(value, out) ||
+                   extractSingleElementArray<long>(value, out) ||
+                   extractSingleElementArray<long long>(value, out) ||
+                   extractSingleElementArray<TfToken>(value, out) ||
+                   extractSingleElementArray<std::string>(value, out);
+        case TYPE_LONG:
+            return extractSingleElementArray<long>(value, out) ||
+                   extractSingleElementArray<int>(value, out) ||
+                   extractSingleElementArray<long long>(value, out);
+        case TYPE_FLOAT:
+            return extractSingleElementArray<float>(value, out) ||
+                   extractSingleElementArray<double>(value, out) ||
+                   extractSingleElementArray<int>(value, out) ||
+                   extractSingleElementArray<long>(value, out) ||
+                   extractSingleElementArray<long long>(value, out);
+        case TYPE_DOUBLE:
+            return extractSingleElementArray<double>(value, out) ||
+                   extractSingleElementArray<float>(value, out) ||
+                   extractSingleElementArray<int>(value, out) ||
+                   extractSingleElementArray<long>(value, out) ||
+                   extractSingleElementArray<long long>(value, out);
+        case TYPE_STRING:
+            return extractSingleElementArray<std::string>(value, out) ||
+                   extractSingleElementArray<TfToken>(value, out);
+        default:
+            return false;
+        }
+    }
 }
 
 namespace hdMoonray {
@@ -237,7 +293,9 @@ HdMoonray_GeometryBase::primvarAttributeOverride(const std::string& name, const 
         if (value.IsEmpty()) {
             mGeometry.setToDefault(name);
         } else {
-            mGeometry.set(name, value);
+            MoonrayAttribute attribute = mGeometry.getAttribute(name);
+            VtValue scalar;
+            attribute.set(unwrapScalarPrimvarOverride(attribute.type(), value, &scalar) ? scalar : value);
         }    
     } catch (const std::exception& e) {
         // name wasn't a valid RDL attribute

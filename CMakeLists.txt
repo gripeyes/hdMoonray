@@ -61,6 +61,39 @@ endif()
 find_package(JPEG REQUIRED)
 find_package(OpenImageIO REQUIRED)
 
+# Houdini ships an OCIO build in the SideFX namespace.  Houdini-facing
+# hdMoonray must pair those headers and that library; MoonRay core continues to
+# use the standard OCIO target from the dependency install.
+set(HDMOONRAY_HOUDINI_OCIO_TARGET "")
+set(HDMOONRAY_HOUDINI_OCIO_INCLUDE_DIR "")
+set(HDMOONRAY_HOUDINI_INSTALL_DIR "" CACHE PATH
+    "Houdini install root used to locate SideFX OpenColorIO")
+
+if(APPLE AND HDMOONRAY_HOUDINI_INSTALL_DIR)
+    set(_houdiniFrameworkRoot
+        "${HDMOONRAY_HOUDINI_INSTALL_DIR}/Frameworks/Houdini.framework/Versions/Current")
+    set(_houdiniOcioInclude "${_houdiniFrameworkRoot}/Resources/toolkit/include")
+    set(_houdiniOcioLibrary "${_houdiniFrameworkRoot}/Libraries/libOpenColorIO_sidefx.dylib")
+    if(NOT EXISTS "${_houdiniOcioInclude}/OpenColorIO/OpenColorIO.h" OR
+       NOT EXISTS "${_houdiniOcioLibrary}")
+        message(FATAL_ERROR
+            "SideFX OpenColorIO not found in ${HDMOONRAY_HOUDINI_INSTALL_DIR}")
+    endif()
+    add_library(HdMoonrayHoudiniOpenColorIO SHARED IMPORTED GLOBAL)
+    set_target_properties(HdMoonrayHoudiniOpenColorIO PROPERTIES
+        IMPORTED_LOCATION "${_houdiniOcioLibrary}"
+        INTERFACE_INCLUDE_DIRECTORIES "${_houdiniOcioInclude}")
+    set(HDMOONRAY_HOUDINI_OCIO_TARGET HdMoonrayHoudiniOpenColorIO)
+    set(HDMOONRAY_HOUDINI_OCIO_INCLUDE_DIR "${_houdiniOcioInclude}")
+    message(STATUS "hdMoonray: using Houdini SideFX OpenColorIO at ${_houdiniOcioLibrary}")
+endif()
+
+if(NOT HDMOONRAY_HOUDINI_OCIO_TARGET)
+    find_package(OpenColorIO 2 REQUIRED)
+    set(HDMOONRAY_HOUDINI_OCIO_TARGET OpenColorIO::OpenColorIO)
+    message(STATUS "hdMoonray: using standard OpenColorIO target")
+endif()
+
 # Our USD config doesn't specify TBB or Boost dependencies,
 # so we need to pull the in explicitly
 find_package(TBB REQUIRED)

@@ -6,7 +6,8 @@
         "needsselection" : true,
         "depthstyle": "linear",
         "defaultpurposes" : [ "render" ],
-        "complexitymultiplier" : 1.173
+        "complexitymultiplier" : 1.173,
+        "restartrendersettings" : [ "renderingColorSpace" ]
     },
     "HdMoonrayRendererDebugPlugin" : {
         "valid" : true,
@@ -15,6 +16,7 @@
         "needsselection" : true,
         "depthstyle": "linear",
         "defaultpurposes" : [ "render" ],
-        "complexitymultiplier" : 1.173
+        "complexitymultiplier" : 1.173,
+        "restartrendersettings" : [ "renderingColorSpace" ]
     }
 }

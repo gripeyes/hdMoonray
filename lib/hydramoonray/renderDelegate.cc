@@ -435,7 +435,8 @@ void HdMoonray_RenderDelegate::markAllVolumesDirty(HdDirtyBits bits)
 
 void HdMoonray_RenderDelegate::markAllRprimsDirty(HdDirtyBits bits)
 {
-    if (!mRenderIndex) return;
+    // Without scene index emulation, the change tracker rejects this call
+    if (!mRenderIndex || !mRenderIndex->GetEmulationSceneIndex()) return;
     HdChangeTracker& tracker = mRenderIndex->GetChangeTracker();
     for (const SdfPath& id : mRenderIndex->GetRprimIds())
         tracker.MarkRprimDirty(id, bits);

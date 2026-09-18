@@ -38,6 +38,9 @@ protected:
     void _Sync() override;
 
 private:
+    // update the light sets of all geometry if light linking has changed
+    void refreshLightAssignments();
+
     void setupSceneVars(HdMoonray_Camera* camera,
                         int imageWidth, int imageHeight);
     void execFromRenderPassState(const pxr::HdRenderPassStateSharedPtr& renderPassState,

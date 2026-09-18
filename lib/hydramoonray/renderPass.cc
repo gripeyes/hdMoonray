@@ -4,6 +4,7 @@
 #include "renderPass.h"
 #include "renderBuffer.h"
 #include "renderDelegate.h"
+#include "geometryBase.h"
 
 #include "camera.h"
 #include "tokens.h"
@@ -284,12 +285,31 @@ HdMoonray_RenderPass::renderProduct(const HdRenderSettings::RenderProduct& produ
     }
 }
 
+// The lights in a light-link category can change while the geometry linked to it does not,
+// in which case Hydra has no reason to sync the geometry. All lights have been synced here.
+void
+HdMoonray_RenderPass::refreshLightAssignments()
+{
+    if (!mRenderDelegate.scene().consumeCategoryChanges()) return;
+
+    HdRenderIndex* index = GetRenderIndex();
+    for (const SdfPath& id : index->GetRprimSubtree(SdfPath::AbsoluteRootPath())) {
+        // the index only provides const access, but the delegate owns these prims
+        HdRprim* rprim = const_cast<HdRprim*>(index->GetRprim(id));
+        if (auto* geometry = dynamic_cast<HdMoonray_GeometryBase*>(rprim)) {
+            geometry->refreshLightAssignments(index->GetSceneDelegateForRprim(id), mRenderDelegate);
+        }
+    }
+}
+
 void
 HdMoonray_RenderPass::_Execute(const HdRenderPassStateSharedPtr& renderPassState,
                                const TfTokenVector& renderTags)
 {
     HdSceneIndexBaseRefPtr sceneIndex = GetRenderIndex()->GetTerminalSceneIndex();
-    
+
+    refreshLightAssignments();
+
     // Determine if we should use a render settings prim or legacy render settings.
     HdMoonray_RenderSettings* rsprim = nullptr;
     if (sceneIndex) {

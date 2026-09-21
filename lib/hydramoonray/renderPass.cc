@@ -19,6 +19,14 @@ using namespace pxr;
 namespace hdMoonray
 {
 
+bool
+useRenderPassState(bool hasActiveRenderSettings,
+                   bool isHoudini,
+                   bool hasAovBindings)
+{
+    return !hasActiveRenderSettings || isHoudini || hasAovBindings;
+}
+
 HdMoonray_RenderPass::~HdMoonray_RenderPass()
 {
 }
@@ -269,6 +277,10 @@ HdMoonray_RenderPass::renderProduct(const HdRenderSettings::RenderProduct& produ
         while (!mRenderDelegate.renderer().isFrameComplete()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
+        if (mRenderDelegate.renderer().hasFailed()) {
+            Logger::error("MoonRay render failed: ",
+                          mRenderDelegate.renderer().getStatusString());
+        }
     
         std::cout << "Product " << product.name << " render complete" << std::endl;
     }
@@ -323,7 +335,20 @@ HdMoonray_RenderPass::_Execute(const HdRenderPassStateSharedPtr& renderPassState
     // An active RenderSettings prim also exists in the Solaris viewport. It
     // must not switch IPR to the one-shot, disk-product batch path: Houdini
     // communicates the active prim's viewport settings through SetRenderSetting.
-    if (!rsprim || mRenderDelegate.options().isHoudini()) {
+    // Batch clients still need the active prim's MoonRay settings when they
+    // request buffer output, notably deep IDs for Cryptomatte.
+    if (rsprim && !mRenderDelegate.options().isHoudini() &&
+        !renderPassState->GetAovBindings().empty()) {
+        mRenderDelegate.setRenderSettings(rsprim->GetNamespacedSettings());
+        mRenderDelegate.applySettings();
+    }
+
+    // A client with AOV bindings (including husk) owns the output buffers.
+    // Rendering the product directly to disk leaves those buffers unfilled,
+    // and the client then saves an all-zero image over MoonRay's output.
+    if (useRenderPassState(rsprim != nullptr,
+                           mRenderDelegate.options().isHoudini(),
+                           !renderPassState->GetAovBindings().empty())) {
         mProductRenderComplete = false;
         execFromRenderPassState(renderPassState, renderTags, sceneIndex);
         return;

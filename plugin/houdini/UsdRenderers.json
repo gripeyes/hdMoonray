@@ -1,6 +1,7 @@
 {
     "HdMoonrayRendererPlugin" : {
         "valid" : true,
+        "aovsupport" : true,
         "menulabel" : "Moonray",
         "needsselection" : true,
         "depthstyle": "linear",
@@ -10,6 +11,7 @@
     },
     "HdMoonrayRendererDebugPlugin" : {
         "valid" : true,
+        "aovsupport" : true,
         "menulabel" : "Moonray (Debug)",
         "needsselection" : true,
         "depthstyle": "linear",

@@ -96,8 +96,15 @@ ArrasRenderer::connect(bool resetFailureCount)
     if (resetFailureCount) {
         mFailedConnects = 0;
     } else if (mFailedConnects > mSettings.getMaxConnectRetries()) {
+        mConnected = false;
+        mFailed = true;
+        mUpdateActive = false;
+        mFrameComplete = true;
+        mStatusString = "Arras connection retries exhausted";
+        Logger::error(mStatusString);
         return false;
     }
+    mFailed = false;
 
     // assumes mMutex is held by caller
     std::string url = mSettings.getUrl(*mSDK);
@@ -279,10 +286,15 @@ ArrasRenderer::statusHandler(const std::string& msg)
             std::string status = execStatus.asString();
             if (status == "stopped" || status == "stopping") {
                 Json::Value stopReason = root.get("execStoppedReason", Json::Value());
+                const std::string reason =
+                    stopReason.isString() ? stopReason.asString() : msg;
                 Logger::error("Arras session stopped, ",
-                              (stopReason.isString() ? stopReason.asString() : msg));
+                              reason);
                 mConnected = false;
-                mStatusString = "Disconnected";
+                mFailed = true;
+                mUpdateActive = false;
+                mFrameComplete = true;
+                mStatusString = "Arras session stopped: " + reason;
                 return;
             }
         }
@@ -432,7 +444,7 @@ ArrasRenderer::isFrameComplete() const
     // Asks whether the current image in mFbReceiver is a complete render of the last update sent
     // out. Sending a new update sets this immediately to false, until a new image comes in that
     // completes the render of the new update.
-    return !mUpdateActive && mFrameComplete;
+    return !mUpdateActive && (mFrameComplete || mFailed);
 }
 
 }

@@ -54,6 +54,9 @@ public:
 
     /// True when converged
     virtual bool isFrameComplete() const=0;
+    /// True after an unrecoverable renderer-side failure. A failed frame is
+    /// terminal and must not leave a Hydra client waiting indefinitely.
+    virtual bool hasFailed() const { return false; }
 
     /// Update the PixelData to point to readable memory of correct size. Return false if none.
     /// The expected size and channels are in "request" in case this cannot otherwise be determined.

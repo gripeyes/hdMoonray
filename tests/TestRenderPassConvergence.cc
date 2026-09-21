@@ -16,7 +16,9 @@ namespace {
 class Backend final : public NullRenderer {
 public:
     bool complete = true;
+    bool failed = false;
     bool isFrameComplete() const override { return !isUpdateActive() && complete; }
+    bool hasFailed() const override { return failed; }
 };
 
 void require(bool condition, const char* message)
@@ -52,6 +54,10 @@ int main()
             require(pass.IsConverged(), "updated completed frame never converged");
             require(pass.IsConverged(), "unchanged completed frame lost convergence");
         }
+
+        backend->failed = true;
+        backend->complete = true;
+        require(pass.IsConverged(), "terminal renderer failure did not remain converged");
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

@@ -25,6 +25,46 @@ const std::string rdlClassSwitchMaterial("SwitchMaterial");
 const std::string rdlAttrSwitchChoice("choice");
 const std::string rdlAttrSwitchMaterial0("material0");
 
+} // namespace
+
+namespace hdMoonray {
+
+int
+reservedAttributeMapMode(const HdMaterialNode& node)
+{
+    if (node.identifier != TfToken("AttributeMap") ||
+        node.parameters.find(TfToken("map_type")) != node.parameters.end()) {
+        return -1;
+    }
+
+    const auto nameIt = node.parameters.find(TfToken("primitive_attribute_name"));
+    if (nameIt == node.parameters.end() ||
+        !nameIt->second.IsHolding<std::string>()) {
+        return -1;
+    }
+
+    const std::string& name = nameIt->second.UncheckedGet<std::string>();
+    if (name == "P") return 1;
+    if (name == "N") return 3;
+    return -1;
+}
+
+} // namespace hdMoonray
+
+namespace {
+
+// P and N are reserved geometric properties in USD. Older Houdini MoonRay
+// networks commonly authored them as AttributeMap primitive-attribute names
+// while leaving map_type at its default. Treat that legacy form as the native
+// position/normal modes so typed keys named P or N cannot collide with the
+// mesh's built-in geometry data.
+void
+applyReservedAttributeMapMode(MoonrayObject& shaderObj, const HdMaterialNode& node)
+{
+    const int mode = reservedAttributeMapMode(node);
+    if (mode >= 0) shaderObj.set("map_type", mode);
+}
+
 // get an object attribute from a parameter value,
 // depending on the interface type of the attribute.
 // There is no way to directly specify an object parameter value in UsdShade,
@@ -129,6 +169,7 @@ makeMoonrayShader(
                     (*attrIt).setToDefault();
                 }
             }
+            applyReservedAttributeMapMode(shaderObj, node);
         } catch (const std::exception& e) {
             Logger::error(node.path, ": ", e.what());
             return MoonrayObject();

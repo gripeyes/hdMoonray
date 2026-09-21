@@ -5,7 +5,7 @@
 // RDL attributes that don't have an equivalent in Mesh are set to
 // an automatic default, but may be overridden by primvars of the form
 // "moonray:xyz":
-//  - mesh_resolution def: 1 << refineLevel
+//  - mesh_resolution def: 1 for polygons, 1 << refineLevel for subdivision
 //  - adaptive_error def: 0.0 or 1.0
 //  - smooth_normal def: false
 // Supports "uv" or "st" for texture coords, and 
@@ -66,6 +66,12 @@ const std::string rdlAttrUvList("uv_list");
 }
 
 namespace hdMoonray {
+
+float
+meshResolutionForDisplayStyle(bool polygons, int refineLevel)
+{
+    return polygons ? 1.0f : float(1 << refineLevel);
+}
 
 HdMoonray_Mesh::HdMoonray_Mesh(SdfPath const& id) :
     HdMesh(id), HdMoonray_GeometryBase(this) 
@@ -217,8 +223,12 @@ HdMoonray_Mesh::syncSubdivScheme(const HdMeshTopology& topology,
     static TfToken smoothNormalToken("moonray:smooth_normal");
 
     if (not isPrimvarUsed(meshResolutionToken)) {
-        // to match Storm, use 1 << refineLevel for resolution
-        float rdlResolution = 1 << refineLevel;
+        // Display-style refinement applies to subdivision surfaces. Applying
+        // it to a polygon mesh can turn a high global refine level into an
+        // enormous displacement tessellation (for example 256 subdivisions
+        // per edge on an already dense mesh). Polygon meshes stay at their
+        // native resolution unless moonray:mesh_resolution is authored.
+        float rdlResolution = meshResolutionForDisplayStyle(polygons, refineLevel);
         rdlResolution = clampMeshResolution(rdlResolution, renderDelegate);
         mGeometry.set(rdlAttrMeshResolution, rdlResolution);
     }
@@ -433,4 +443,3 @@ HdMoonray_Mesh::Sync(HdSceneDelegate *sceneDelegate,
 }
  
 }
-

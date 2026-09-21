@@ -39,6 +39,7 @@ public:
     float getProgress() const override;
     float getElapsedSeconds() const override;
     bool isFrameComplete() const override;
+    bool hasFailed() const override { return mFailed; }
 
     bool allocate(MoonrayOutput, PixelData&, const PixelSize&) override;
     bool resolve(MoonrayOutput, PixelData&,bool forceUpdate = false) override;
@@ -80,6 +81,7 @@ private:
     bool mPaused = false;
 
     std::atomic<bool> mConnected{false};
+    std::atomic<bool> mFailed{false};
 
     std::mutex mMutex;
 

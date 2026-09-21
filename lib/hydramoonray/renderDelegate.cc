@@ -171,6 +171,9 @@ HdMoonray_RenderDelegate::GetRenderStats() const
         if (!status.empty()) {
             stats[rpAnn] = status;
         }
+    } else if (mScene.renderer() && mScene.renderer()->hasFailed()) {
+        static const TfToken rpAnn("renderProgressAnnotation");
+        stats[rpAnn] = mScene.renderer()->getStatusString();
     }
     return stats;
 }

@@ -39,6 +39,7 @@ public:
     float getProgress() const override;
     float getElapsedSeconds() const override;
     bool isFrameComplete() const override;
+    bool hasFailed() const override { return mFailed; }
 
     bool allocate(MoonrayOutput, PixelData&, const PixelSize&) override;
     bool resolve(MoonrayOutput, PixelData&,bool forceUpdate = false) override;
@@ -64,6 +65,9 @@ private:
      // Called when messages are received from the renderer
     void messageHandler(const arras4::api::Message& msg);
 
+    // Report that no more images will come from the current session. Any thread.
+    void fail(const std::string& reason);
+
     // Called whenever an exception is thrown.
     void exceptionHandler(const std::exception& e);
 
@@ -88,6 +92,9 @@ private:
     bool mPaused = false;
 
     std::atomic<bool> mConnected{false};
+
+    // set by fail(), cleared by connect()
+    std::atomic<bool> mFailed{false};
 
     // false while there is no session, or it is being shut down on purpose
     std::atomic<bool> mSessionActive{false};

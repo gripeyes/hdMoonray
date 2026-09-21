@@ -123,11 +123,16 @@ ArrasRenderer::connect(bool resetFailureCount)
     if (resetFailureCount) {
         mFailedConnects = 0;
     } else if (mFailedConnects > mSettings.getMaxConnectRetries()) {
+        fail("Could not connect to Arras");
+        mUpdateActive = false; // stop retrying until the next scene change
         return false;
     }
 
     std::string url = mSettings.getUrl(*mSDK);
-    if (url.empty()) return false;
+    if (url.empty()) {
+        mFailedConnects++;
+        return false;
+    }
 
     arras4::client::SessionDefinition def = mSettings.getSessionDefinition();
     arras4::client::SessionOptions opts = mSettings.getSessionOptions();
@@ -136,6 +141,7 @@ ArrasRenderer::connect(bool resetFailureCount)
     // the new receiver.
     disconnect();
     resetReceiver();
+    mFailed = false;
 
     Logger::info("Moonray delegate is connecting to Arras");
     std::string sessionId;
@@ -281,10 +287,24 @@ ArrasRenderer::resume()
 }
 
 void
+ArrasRenderer::fail(const std::string& reason)
+{
+    Logger::error(reason);
+    setStatusString(reason);
+    // The next update reconnects and sends the whole scene. Leave mUpdateActive alone:
+    // if a scene change is already waiting, it should do that now.
+    mConnected = false;
+    mFailed = true;
+}
+
+void
 ArrasRenderer::exceptionHandler(const std::exception& e)
 {
     if (!mSessionActive) return; // expected while disconnecting
-    Logger::error(e.what());
+
+    // The connection is unusable after an exception. A local session also reports why
+    // its process stopped, which statusHandler() receives separately.
+    fail(std::string("Arras connection lost: ") + e.what());
 }
 
 void
@@ -301,10 +321,8 @@ ArrasRenderer::statusHandler(const std::string& msg)
             std::string status = execStatus.asString();
             if (status == "stopped" || status == "stopping") {
                 Json::Value stopReason = root.get("execStoppedReason", Json::Value());
-                Logger::error("Arras session stopped, ",
-                              (stopReason.isString() ? stopReason.asString() : msg));
-                mConnected = false;
-                setStatusString("Disconnected");
+                fail("Arras session stopped: " +
+                     (stopReason.isString() ? stopReason.asString() : msg));
                 return;
             }
         }
@@ -431,8 +449,8 @@ ArrasRenderer::endUpdate()
     try {
         mSDK->sendMessage(rdlMsg);
     } catch (std::exception& ex) {
-        Logger::error("RDL message send failed: ",ex.what());
         hdmLogArras("sendUpdateFailed");
+        fail(std::string("RDL message send failed: ") + ex.what());
     }
     mFirstMessageSent = true; // we've now sent the first message
 
@@ -449,8 +467,8 @@ ArrasRenderer::isFrameComplete() const
 {
     // Asks whether the current image in mFbReceiver is a complete render of the last update sent
     // out. Sending a new update sets this immediately to false, until a new image comes in that
-    // completes the render of the new update.
-    return !mUpdateActive && mFrameComplete;
+    // completes the render of the new update. No image will come from a failed renderer.
+    return !mUpdateActive && (mFrameComplete || mFailed);
 }
 
 }

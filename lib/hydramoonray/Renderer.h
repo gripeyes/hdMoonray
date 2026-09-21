@@ -61,6 +61,10 @@ public:
 
     /// True when converged
     virtual bool isFrameComplete() const=0;
+    /// True if the renderer has failed and will not produce more images unless the scene
+    /// changes or it is restarted. isFrameComplete() must then be true once no update is
+    /// active, so that Hydra clients don't wait forever.
+    virtual bool hasFailed() const { return false; }
 
     /// Update the PixelData to point to readable memory of correct size. Return false if none.
     /// The expected size and channels are in "request" in case this cannot otherwise be determined.

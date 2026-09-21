@@ -6,7 +6,63 @@
 
 #include <pxr/usd/sdf/assetPath.h>
 
+#include <algorithm>
+#include <cctype>
+#include <string>
+
 namespace hdMoonray {
+
+namespace {
+
+std::string normalizedToken(const std::string& value)
+{
+    std::string result = value;
+    std::transform(result.begin(), result.end(), result.begin(),
+                   [](unsigned char c) {
+                       if (c == '-' || c == ' ') return '_';
+                       return static_cast<char>(std::tolower(c));
+                   });
+    return result;
+}
+
+bool rampInterpolationTokenToInt(const std::string& token, Int* out)
+{
+    const std::string key = normalizedToken(token);
+    if (key == "none" || key == "constant") *out = 0;
+    else if (key == "linear") *out = 1;
+    else if (key == "exponential_up" || key == "ease_in") *out = 2;
+    else if (key == "exponential_down" || key == "ease_out") *out = 3;
+    else if (key == "smooth" || key == "smoothstep" || key == "hermite" ||
+             key == "bezier" || key == "bspline" || key == "b_spline") *out = 4;
+    else if (key == "catmull_rom" || key == "catmullrom") *out = 5;
+    else if (key == "monotone_cubic" || key == "monotonecubic") *out = 6;
+    else return false;
+    return true;
+}
+
+bool setRampInterpolationVectorFromToken(SceneObject* sceneObj,
+                                         const Attribute* attribute,
+                                         const std::string& token)
+{
+    const std::string& attrName = attribute->getName();
+    if (attrName.find("interpolation") == std::string::npos) return false;
+
+    Int interpolation = 0;
+    if (!rampInterpolationTokenToInt(token, &interpolation)) {
+        Logger::warn(sceneObj->getName(), '.', attrName,
+                     ": unsupported ramp interpolation token '", token,
+                     "'; keeping the MoonRay default");
+        return true;
+    }
+
+    IntVector values = attribute->getDefaultValue<IntVector>();
+    if (values.empty()) values.push_back(interpolation);
+    else std::fill(values.begin(), values.end(), interpolation);
+    sceneObj->set(AttributeKey<IntVector>(*attribute), values);
+    return true;
+}
+
+} // namespace
 
 
 template<typename T>
@@ -275,6 +331,22 @@ ValueConverter::setAttribute(SceneObject* sceneObj, const Attribute* attribute, 
         break;
     case TYPE_INT_VECTOR:
         if (_setAttribute<IntVector, pxr::VtArray<int>>(sceneObj, attribute, val)) return;
+        if (val.IsHolding<pxr::TfToken>()) {
+            const std::string token = val.UncheckedGet<pxr::TfToken>().GetString();
+            if (setRampInterpolationVectorFromToken(sceneObj, attribute, token)) return;
+            Logger::warn(sceneObj->getName(), '.', attribute->getName(),
+                         ": unsupported scalar token value '", token,
+                         "' for IntVector attribute; keeping the MoonRay default");
+            return;
+        }
+        if (val.IsHolding<std::string>()) {
+            const std::string token = val.UncheckedGet<std::string>();
+            if (setRampInterpolationVectorFromToken(sceneObj, attribute, token)) return;
+            Logger::warn(sceneObj->getName(), '.', attribute->getName(),
+                         ": unsupported scalar string value '", token,
+                         "' for IntVector attribute; keeping the MoonRay default");
+            return;
+        }
         break;
     case TYPE_LONG_VECTOR:
         if (_setAttribute<LongVector, pxr::VtArray<long>>(sceneObj, attribute, val)) return;

@@ -9,6 +9,13 @@
 
 namespace hdMoonray {
 
+// Select the Hydra buffer path whenever the client owns AOV buffers. Active
+// RenderSettings alone selects direct product rendering only for non-Houdini
+// clients that did not provide bindings.
+bool useRenderPassState(bool hasActiveRenderSettings,
+                        bool isHoudini,
+                        bool hasAovBindings);
+
 class HdMoonray_RenderDelegate;
 class HdMoonray_Camera;
 

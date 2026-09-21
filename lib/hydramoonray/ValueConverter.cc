@@ -219,10 +219,11 @@ ValueConverter::setAttribute(SceneObject* sceneObj, const Attribute* attribute, 
         if (_setAttribute<Double, float>(sceneObj, attribute, val)) return;
         break;
     case TYPE_STRING:
-        if (attribute->isFilename() &&
-            val.IsHolding<pxr::SdfAssetPath>()) {
+        if (val.IsHolding<pxr::SdfAssetPath>()) {
             const pxr::SdfAssetPath& assetPath = val.UncheckedGet<pxr::SdfAssetPath>();
-            _set(sceneObj, attribute, assetPath.GetResolvedPath());
+            const std::string& resolvedPath = assetPath.GetResolvedPath();
+            _set(sceneObj, attribute,
+                 resolvedPath.empty() ? assetPath.GetAssetPath() : resolvedPath);
             return;
         }
         if (_setAttributeRef<String, std::string>(sceneObj, attribute, val)) return;

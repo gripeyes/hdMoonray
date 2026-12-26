@@ -72,6 +72,10 @@ ArrasRenderer::applySettings(const RenderSettings& settings)
 {
     mSettings.applySettings(settings);
     arras4::log::Logger::instance().setThreshold(mSettings.getLogLevel());
+    if (mSettings.getReconnectRequired()) {
+        // endUpdate() does nothing without this, leaving the change until the next scene edit
+        mUpdateActive = true;
+    }
     if (mCurrentDenoiseMode != mSettings.getDenoiseMode()) {
         mCurrentDenoiseMode = mSettings.getDenoiseMode();
         if (mFbReceiver) {

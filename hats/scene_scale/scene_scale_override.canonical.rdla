@@ -57,8 +57,8 @@ PerspectiveCamera("/DEFAULT/primaryCamera") {
     ["far"] = 1000000,
     ["mb_shutter_open"] = 0,
     ["mb_shutter_close"] = 0,
-    ["focal"] = 50,
-    ["film_width_aperture"] = 20.9549999,
+    ["focal"] = 2500,
+    ["film_width_aperture"] = 1047.75,
 }
 
 PerspectiveCamera("/camera") {
@@ -66,8 +66,8 @@ PerspectiveCamera("/camera") {
     ["far"] = 1000000,
     ["mb_shutter_open"] = 0,
     ["mb_shutter_close"] = 0,
-    ["focal"] = 50,
-    ["film_width_aperture"] = 20.9549999,
+    ["focal"] = 2500,
+    ["film_width_aperture"] = 1047.75,
 }
 
 UserData("/plane.primvars:primId") {

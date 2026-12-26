@@ -15,7 +15,6 @@ PXR_NAMESPACE_OPEN_SCOPE
     (OrthographicCamera) \
     ((moonray_side_type,"moonray:side_type")) \
     (SpotLight) \
-    (RectLight) \
     (geometryLight) \
     (geometry) \
     (moonray) \

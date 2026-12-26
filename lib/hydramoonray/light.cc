@@ -121,7 +121,6 @@ HdMoonray_Light::rdlClassName(const SdfPath& id,
     mRectToSpotlight = false;
 
     VtValue v = sceneDelegate->GetLightParamValue(id, HdMoonrayTokens->moonray_class);
-    bool isRectLight = false;
     if (v.IsHolding<TfToken>()) {
         // moonray:class is specified
         TfToken rdlClassToken = v.UncheckedGet<TfToken>();
@@ -144,11 +143,6 @@ HdMoonray_Light::rdlClassName(const SdfPath& id,
             return luxRdlClass;
         }
 
-        if (rdlClassToken == HdMoonrayTokens->RectLight) {
-            isRectLight = true;
-            mRectToSpotlight = isUsdShapedLight(id, sceneDelegate);
-        }
-
         // Issue a warning if the moonray:class does not match the Lux type:
         bool warning = false;
         if (rdlClassToken == HdMoonrayTokens->SpotLight) {
@@ -160,7 +154,7 @@ HdMoonray_Light::rdlClassName(const SdfPath& id,
             Logger::warn(id, ".moonray:class: '", rdlClassName,
                          "' may not be compatible with USD light type '", mType.GetString(), "'");
         }
-        mRectToSpotlight = isRectLight && isUsdShapedLight(id, sceneDelegate);
+        mRectToSpotlight = mType == HdPrimTypeTokens->rectLight && rdlClassToken == HdMoonrayTokens->SpotLight;
         return rdlClassName;
     }
     

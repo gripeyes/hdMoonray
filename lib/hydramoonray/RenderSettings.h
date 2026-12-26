@@ -6,6 +6,9 @@
 #include "Renderer.h"
 #include <pxr/imaging/hd/renderDelegate.h>
 
+#include <set>
+#include <string>
+
 namespace hdMoonray {
 
 class HdMoonray_RenderDelegate;
@@ -47,6 +50,7 @@ public:
 private:
 
     HdMoonray_RenderDelegate& mDelegate;
+    std::set<std::string> mAppliedVariables; // scene variables set by a render setting
 };
 
 }

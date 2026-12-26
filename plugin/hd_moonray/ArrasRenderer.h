@@ -106,8 +106,11 @@ private:
     // -1 if no images have been received at all
     std::atomic<float> mProgress{-1};
 
-    // elapsed render time
+    // elapsed render time as of the last message
     std::atomic<float> mElapsedSeconds{0};
+
+    // steady clock time, in seconds, at which the current render started. 0 before the first.
+    std::atomic<double> mElapsedBase{0};
 
     // have we sent the first message to the current session?
     bool mFirstMessageSent{false};

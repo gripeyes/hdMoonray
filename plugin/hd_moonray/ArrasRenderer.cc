@@ -12,7 +12,19 @@
 #include <mcrt_messages/CreditUpdate.h>
 #include <mcrt_messages/RenderMessages.h>
 
+#include <chrono>
 #include <iostream>
+
+namespace {
+
+double
+steadySeconds()
+{
+    using namespace std::chrono;
+    return duration<double>(steady_clock::now().time_since_epoch()).count();
+}
+
+}
 
 namespace hdMoonray {
 
@@ -220,15 +232,19 @@ ArrasRenderer::messageHandler(const arras4::api::Message& msg)
         // After the first received image, it should remain >= 0.0
         mProgress = mFbReceiver->getProgress();
 
-        // update elapsed seconds
-        mElapsedSeconds = mFbReceiver->getElapsedSecFromStart();
-
         // Determine whether the received frame is a result of the latest RDLMessage update
         // we sent out. (Latency means it is possible to receive a frame from an older RDLMessage;
         // we don't want to incorrectly think that this completes the most recent update)
         // Frames from older updates will have a frame id (aka sync id) less than the
         // frame id sent with the latest message.
         bool fromLatestUpdate = mFbReceiver->getFrameId() >= mLatestUpdateFrameId;
+
+        // update elapsed seconds
+        if (fromLatestUpdate) {
+            const float elapsed = mFbReceiver->getElapsedSecFromStart();
+            mElapsedSeconds = elapsed;
+            mElapsedBase = steadySeconds() - elapsed;
+        }
 
         // does this message complete a frame?
         bool completesFrame = mFbReceiver->getStatus() == mcrt::BaseFrame::FINISHED;
@@ -402,7 +418,11 @@ ArrasRenderer::getProgress() const
 float
 ArrasRenderer::getElapsedSeconds() const
 {
-    return mElapsedSeconds;
+    // Messages can be far apart, so keep counting between them. Complete and paused
+    // renders keep the time of the last message.
+    const double base = mElapsedBase;
+    if (base == 0.0 || mPaused || isFrameComplete()) return mElapsedSeconds;
+    return static_cast<float>(steadySeconds() - base);
 }
 
 // warning: multithreaded: Almost all the methods appear to be done by the same thread,
@@ -459,6 +479,8 @@ ArrasRenderer::endUpdate()
         // start receiving frames associated with this update
         rdlMsg->mSyncId = ++mLatestUpdateFrameId;
         mFrameComplete = false;   // we don't have a complete render of the last update...
+        mElapsedSeconds = 0.0f;
+        mElapsedBase = steadySeconds();
     }
 
     // Send the render data to the computation. Don't hold mMutex : sending a large scene

@@ -51,7 +51,15 @@ public:
 private:
 
     void initArras();
+
+    // Start a new session, replacing any existing one.
+    // connect() and disconnect() wait for the message thread, which takes mMutex :
+    // never call them while holding it.
     bool connect(bool resetFailCount);
+    void disconnect();
+
+    // Replace the frame receiver, applying the current denoise settings to it
+    void resetReceiver();
 
      // Called when messages are received from the renderer
     void messageHandler(const arras4::api::Message& msg);
@@ -81,6 +89,10 @@ private:
 
     std::atomic<bool> mConnected{false};
 
+    // false while there is no session, or it is being shut down on purpose
+    std::atomic<bool> mSessionActive{false};
+
+    // Protects mFbReceiver and the state updated by each message
     std::mutex mMutex;
 
     // render progress value from the last received image.

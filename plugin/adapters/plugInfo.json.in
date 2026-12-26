@@ -15,6 +15,12 @@
                         ],
                         "primTypeName": "MoonrayLightFilter"
                     },
+                    "MoonrayLightAttributesAdapter": {
+                        "bases": [
+                            "UsdImagingAPISchemaAdapter"
+                        ],
+                        "apiSchemaName": ""
+                    },
                     "ProceduralAdapter": {
                         "bases": [
                             "UsdImagingGprimAdapter"

@@ -4,8 +4,11 @@
 #pragma once
 
 #include "MoonrayObject.h"
+#include "MoonrayScene.h"
 
 #include <pxr/imaging/hd/light.h>
+
+#include <vector>
 
 
 namespace hdMoonray {
@@ -62,10 +65,13 @@ private:
     bool mRectToSpotlight;
 
     MoonrayObject mMoonrayLight;
+    std::vector<MoonrayObject> mInstances; // copies of the light, if it is instanced
 
     bool mOn = false;
     void setOn(bool, HdMoonray_RenderDelegate& renderDelegate);
     void resetLightObject(HdMoonray_RenderDelegate& renderDelegate);
+    void releaseCategory(CategoryType type, const pxr::TfToken& category,
+                         HdMoonray_RenderDelegate& renderDelegate);
 
     // the name of a category holding all geometry lit by this light
     pxr::TfToken mLightLinkCategory;

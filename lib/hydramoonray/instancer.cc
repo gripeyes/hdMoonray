@@ -13,6 +13,8 @@
 #include <pxr/base/gf/vec2f.h>
 #include <pxr/base/gf/quath.h>
 
+#include <algorithm>
+
 
 using namespace pxr;
 
@@ -123,8 +125,15 @@ HdMoonray_Instancer::Sync(HdSceneDelegate* sceneDelegate,
 
     if (HdChangeTracker::IsAnyPrimvarDirty(*dirtyBits, id)) {
 
-        const HdPrimvarDescriptorVector& primvars =
+        const HdPrimvarDescriptorVector primvars =
             sceneDelegate->GetPrimvarDescriptors(id, HdInterpolationInstance);
+
+        // forget the primvars that were removed
+        for (auto it = mPrimvars.begin(); it != mPrimvars.end(); ) {
+            const bool found = std::any_of(primvars.begin(), primvars.end(),
+                [&](const HdPrimvarDescriptor& pv) { return pv.name == it->first; });
+            it = found ? std::next(it) : mPrimvars.erase(it);
+        }
 
         for (const HdPrimvarDescriptor& pv: primvars) {
             
@@ -294,6 +303,9 @@ HdMoonray_Instancer::makeInstanceGeometry(const SdfPath& prototypeId,
 
         } else {
             instancer.set("method", XFORM_ATTRIBUTES);
+            instancer.setToDefault("scales");
+            instancer.setToDefault("orientations");
+            instancer.setToDefault("positions");
 
             it = mPrimvars.find(INSTANCE_SCALES);
             if (it != mPrimvars.end()) {
@@ -361,7 +373,8 @@ HdMoonray_Instancer::makeInstanceGeometry(const SdfPath& prototypeId,
 void
 HdMoonray_Instancer::makeInstanceLights(const SdfPath& prototypeId,
                                         MoonrayObject prototype,
-                                        size_t level, size_t childCount)
+                                        bool on,
+                                        std::vector<MoonrayObject>& instances)
 {
     const SdfPath& id = GetId();
 
@@ -373,66 +386,68 @@ HdMoonray_Instancer::makeInstanceLights(const SdfPath& prototypeId,
     VtIntArray indices = sceneDelegate->GetInstanceIndices(id, prototypeId);
     const size_t count = indices.size();
 
-    // get the instance transforms
-    std::vector<GfMatrix4d> xforms(count, mXform);
+    // Hydra applies, in this order: the transform of the light, the instance transform,
+    // scale, rotation, translation, and the transform of the instancer
+    std::vector<GfMatrix4d> xforms(count, GfMatrix4d(1));
 
     auto it = mPrimvars.find(INSTANCE_TRANSFORMS);
     if (it != mPrimvars.end()) {
         const VtMatrix4dArray& v = it->second.value.Get<VtMatrix4dArray>();
-        if (!v.empty()) {
+        if (not v.empty()) {
             for (size_t i = 0; i < count; ++i)
                 xforms[i] *= v[indices[i] % v.size()];
         }
-    } else {
-        it = mPrimvars.find(INSTANCE_SCALES);
-        
-        if (it != mPrimvars.end()) {
-            const VtVec3fArray& v = it->second.value.Get<VtVec3fArray>();
-            if (not v.empty()) {
-                for (size_t i = 0; i < count; ++i)
-                    xforms[i] *= GfMatrix4d().SetScale(v[indices[i] % v.size()]);
-            }
-        }
-        
-        it = mPrimvars.find(INSTANCE_ROTATIONS);
-        if (it != mPrimvars.end()) {
-            const VtQuathArray& v = it->second.value.Get<VtQuathArray>();
-            if (not v.empty()) {
-                for (size_t i = 0; i < count; ++i)
-                    xforms[i] *= GfMatrix4d().SetRotate(v[indices[i] % v.size()]);
-            }
-        }
-        
-        it = mPrimvars.find(INSTANCE_TRANSLATIONS);
-        if (it != mPrimvars.end()) {
-            const VtValue& value = it->second.value;
-            const VtVec3fArray& v = value.Get<VtVec3fArray>();
-            if (not v.empty()) {
-                for (size_t i = 0; i < count; ++i)
-                    xforms[i] *= GfMatrix4d().SetTranslate(v[indices[i] % v.size()]);
-            }
+    }
+
+    it = mPrimvars.find(INSTANCE_SCALES);
+    if (it != mPrimvars.end()) {
+        const VtVec3fArray& v = it->second.value.Get<VtVec3fArray>();
+        if (not v.empty()) {
+            for (size_t i = 0; i < count; ++i)
+                xforms[i] *= GfMatrix4d().SetScale(v[indices[i] % v.size()]);
         }
     }
+
+    it = mPrimvars.find(INSTANCE_ROTATIONS);
+    if (it != mPrimvars.end()) {
+        const VtQuathArray& v = it->second.value.Get<VtQuathArray>();
+        if (not v.empty()) {
+            for (size_t i = 0; i < count; ++i)
+                xforms[i] *= GfMatrix4d().SetRotate(v[indices[i] % v.size()]);
+        }
+    }
+
+    it = mPrimvars.find(INSTANCE_TRANSLATIONS);
+    if (it != mPrimvars.end()) {
+        const VtVec3fArray& v = it->second.value.Get<VtVec3fArray>();
+        if (not v.empty()) {
+            for (size_t i = 0; i < count; ++i)
+                xforms[i] *= GfMatrix4d().SetTranslate(v[indices[i] % v.size()]);
+        }
+    }
+
+    for (GfMatrix4d& xform : xforms) xform *= mXform;
+
+    const rdl2::Node* node = prototype.sceneObjectAs<rdl2::Node>();
+    const GfMatrix4d lightXform0 = reinterpret_cast<const GfMatrix4d&>(
+        node->get(rdl2::Node::sNodeXformKey, rdl2::TIMESTEP_BEGIN));
+    const GfMatrix4d lightXform1 = reinterpret_cast<const GfMatrix4d&>(
+        node->get(rdl2::Node::sNodeXformKey, rdl2::TIMESTEP_END));
 
     // get the categories of the prototype, so we can register the instances too
     TfToken lightLinkCategory = sceneDelegate->GetLightParamValue(prototypeId, HdTokens->lightLink).GetWithDefault<TfToken>(TfToken());
     TfToken shadowLinkCategory = sceneDelegate->GetLightParamValue(prototypeId, HdTokens->shadowLink).GetWithDefault<TfToken>(TfToken());
    
-    // (re)build the instance lights
-    std::lock_guard<std::mutex> lock(mMapMutex);
-    LightInstances& instances = mLightInstances[prototype];
-    // turn off any excess instances
-    if (instances.size() > count) {
-        for (size_t i = count; i < instances.size(); i++) {
-            if (instances[i].isValid()) {
-                instances[i].beginUpdate();
-                instances[i].set("on", false);
-                instances[i].endUpdate();
-            }
+    // (re)build the instance lights, and turn off any excess ones
+    if (instances.size() < count) instances.resize(count, MoonrayObject());
+    for (size_t i = count; i < instances.size(); i++) {
+        if (instances[i].isValid()) {
+            instances[i].beginUpdate();
+            instances[i].set("on", false);
+            instances[i].endUpdate();
         }
     }
-    instances.resize(count, MoonrayObject());
-    
+
     for (size_t i = 0; i < count; i++) {
         if (!instances[i].isValid()) {
             std::string suffix = "_i" + std::to_string(i);
@@ -443,7 +458,8 @@ HdMoonray_Instancer::makeInstanceLights(const SdfPath& prototypeId,
         }
         instances[i].beginUpdate();
         instances[i].copyFrom(prototype);
-        instances[i].set("node_xform", xforms[i]);
+        instances[i].set("node_xform", lightXform0 * xforms[i], lightXform1 * xforms[i]);
+        instances[i].set("on", on);
         applyPrimvarOverrides(instances[i], indices[i]);
         instances[i].endUpdate();
         renderDelegate.scene().setCategory(instances[i], LightCategory, lightLinkCategory);

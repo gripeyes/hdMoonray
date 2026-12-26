@@ -116,18 +116,19 @@ void RenderSettings::apply()
             const std::string& attrName = (*it)->getName();
             if (sDontWrite.count(attrName)) continue;
 
-            TfToken key = TfToken("sceneVariable:" + attrName);
-            VtValue val = mDelegate.GetRenderSetting(key);
+            VtValue val = mDelegate.GetRenderSetting(TfToken("sceneVariable:" + attrName));
+            if (val.IsEmpty()) {
+                val = mDelegate.GetRenderSetting(TfToken("sceneVariable_" + attrName));
+            }
+            if (val.IsEmpty() && attrName == "scene_scale") {
+                val = stageMetersPerUnit;
+            }
             if (not val.IsEmpty()) {
                 ValueConverter::setAttribute(&sv, *it, val);
-            } else {
-                key = TfToken("sceneVariable_" + attrName);
-                val = mDelegate.GetRenderSetting(key);
-                if (not val.IsEmpty()) {
-                    ValueConverter::setAttribute(&sv, *it, val);
-                } else if (attrName == "scene_scale" && !stageMetersPerUnit.IsEmpty()) {
-                    ValueConverter::setAttribute(&sv, *it, stageMetersPerUnit);
-                }
+                mAppliedVariables.insert(attrName);
+            } else if (mAppliedVariables.erase(attrName)) {
+                // the setting was removed
+                ValueConverter::setDefault(&sv, *it);
             }
         }
 

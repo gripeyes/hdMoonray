@@ -486,30 +486,31 @@ HdMoonray_RenderDelegate::setRenderTags(HdRenderIndex* index, const TfTokenVecto
 }
 
 
+// Without scene index emulation the change tracker rejects these calls. Houdini restarts
+// the renderer instead, for the settings listed in UsdRenderers.json
 void HdMoonray_RenderDelegate::markAllLightsDirty(HdDirtyBits bits)
 {
-    if (!mRenderIndex) return;
+    if (!mRenderIndex || !mRenderIndex->GetEmulationSceneIndex()) return;
     for (auto& p : mLights)
         mRenderIndex->GetChangeTracker().MarkSprimDirty(p->GetId(), bits);
 }
 
 void HdMoonray_RenderDelegate::markAllProceduralsDirty(HdDirtyBits bits)
 {
-    if (!mRenderIndex) return;
+    if (!mRenderIndex || !mRenderIndex->GetEmulationSceneIndex()) return;
     for (auto& p : mProcedurals)
         mRenderIndex->GetChangeTracker().MarkRprimDirty(p->GetId(), bits);
 }
 
 void HdMoonray_RenderDelegate::markAllVolumesDirty(HdDirtyBits bits)
 {
-    if (!mRenderIndex) return;
+    if (!mRenderIndex || !mRenderIndex->GetEmulationSceneIndex()) return;
     for (auto& p : mVolumes)
         mRenderIndex->GetChangeTracker().MarkRprimDirty(p->GetId(), bits);
 }
 
 void HdMoonray_RenderDelegate::markAllRprimsDirty(HdDirtyBits bits)
 {
-    // Without scene index emulation, the change tracker rejects this call
     if (!mRenderIndex || !mRenderIndex->GetEmulationSceneIndex()) return;
     HdChangeTracker& tracker = mRenderIndex->GetChangeTracker();
     for (const SdfPath& id : mRenderIndex->GetRprimIds())

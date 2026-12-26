@@ -223,6 +223,13 @@ HdMoonray_GeometryBase::syncPrimvars(HdSceneDelegate *sceneDelegate,
     // finally, process the removed primvars left behind. We will call primvarChanged
     // with an empty VtValue
     for (auto&& name : removedPrimvars) {
+        if (TfStringStartsWith(name.GetString(), "moonray:")) {
+            // set the attributes that were overridden from the scene again
+            *dirtyBits |= HdChangeTracker::DirtyDisplayStyle
+                | HdChangeTracker::DirtyDoubleSided
+                | HdChangeTracker::DirtySubdivTags
+                | HdChangeTracker::DirtyVisibility;
+        }
         primvarChanged(sceneDelegate, renderDelegate, name, VtValue(),
                        HdInterpolation::HdInterpolationConstant, TfToken());
     }
@@ -286,9 +293,7 @@ void
 HdMoonray_GeometryBase::primvarAttributeOverride(const std::string& name, const VtValue& value, HdMoonray_RenderDelegate&)
 {
     // override an RDL attribute value with the given value, or remove an override if
-    // value is empty. Sync may not be perfect here, because we would need to force
-    // a sync with the appropriate dirty flags to make sure that the unoverridden value
-    // is correct, but we don't know what those flags are.
+    // value is empty.
     try { 
         if (value.IsEmpty()) {
             mGeometry.setToDefault(name);

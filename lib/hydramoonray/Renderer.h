@@ -10,6 +10,10 @@
 
 #include <scene_rdl2/scene/rdl2/SceneContext.h>
 #include <scene_rdl2/scene/rdl2/Utils.h>
+
+#include <mutex>
+#include <string>
+
 namespace scene_rdl2 {
     namespace rdl2 { class RenderOutput; }
     namespace fb_util { class VariablePixelBuffer; }
@@ -50,10 +54,17 @@ public:
     /// Time since progress==0
     virtual float getElapsedSeconds() const=0;
     /// Current status summary
-    virtual const std::string& getStatusString() const { return mStatusString; };
+    std::string getStatusString() const {
+        std::lock_guard<std::mutex> guard(mStatusMutex);
+        return mStatusString;
+    }
 
     /// True when converged
     virtual bool isFrameComplete() const=0;
+    /// True if the renderer has failed and will not produce more images unless the scene
+    /// changes or it is restarted. isFrameComplete() must then be true once no update is
+    /// active, so that Hydra clients don't wait forever.
+    virtual bool hasFailed() const { return false; }
 
     /// Update the PixelData to point to readable memory of correct size. Return false if none.
     /// The expected size and channels are in "request" in case this cannot otherwise be determined.
@@ -84,9 +95,15 @@ public:
 protected:
     scene_rdl2::rdl2::SceneContext* mSceneContext;
     bool isHoudini() const { return mIsHoudini; }
-    std::string mStatusString;
+    /// May be called from any thread
+    void setStatusString(const std::string& status) {
+        std::lock_guard<std::mutex> guard(mStatusMutex);
+        mStatusString = status;
+    }
 
 private:
+    mutable std::mutex mStatusMutex;
+    std::string mStatusString;
     bool mIsHoudini = false;
 };
 

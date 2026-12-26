@@ -28,6 +28,13 @@ ArrasRenderer::ArrasRenderer()
     mSDK->setExceptionCallback([this](const std::exception& e) { exceptionHandler(e); });
     mSDK->setStatusHandler([this](const std::string& msg) { statusHandler(msg); });
 
+    resetReceiver();
+}
+
+void
+ArrasRenderer::resetReceiver()
+{
+    std::lock_guard<std::mutex> guard(mMutex);
     mFbReceiver.reset(new mcrt_dataio::ClientReceiverFb);
 
     // Setup ClientReceiver console for debugging purposes. This is no impact on the regular
@@ -37,6 +44,27 @@ ArrasRenderer::ArrasRenderer()
             return true;
         });
 
+    mCurrentDenoiseMode = mSettings.getDenoiseMode();
+    mFbReceiver->setBeautyDenoiseMode(mCurrentDenoiseMode);
+    mCurrentDenoiseEngine = mSettings.getDenoiseEngine();
+    mFbReceiver->setDenoiseEngine(mCurrentDenoiseEngine);
+
+    mProgress = -1;
+}
+
+void
+ArrasRenderer::disconnect()
+{
+    // Status and errors from here on are consequences of disconnecting.
+    mSessionActive = false;
+    mConnected = false;
+
+    // A process paused with SIGSTOP cannot exit until it is resumed.
+    if (mPaused) mSDK->resume();
+
+    // Joins the message thread, which may be waiting for mMutex in messageHandler().
+    // The caller must not hold it.
+    mSDK->disconnect();
 }
 
 void
@@ -44,6 +72,10 @@ ArrasRenderer::applySettings(const RenderSettings& settings)
 {
     mSettings.applySettings(settings);
     arras4::log::Logger::instance().setThreshold(mSettings.getLogLevel());
+    if (mSettings.getReconnectRequired()) {
+        // endUpdate() does nothing without this, leaving the change until the next scene edit
+        mUpdateActive = true;
+    }
     if (mCurrentDenoiseMode != mSettings.getDenoiseMode()) {
         mCurrentDenoiseMode = mSettings.getDenoiseMode();
         if (mFbReceiver) {
@@ -80,12 +112,11 @@ ArrasRenderer::restartRenderer()
 
 ArrasRenderer::~ArrasRenderer()
 { 
-    // ensure no more messages are processed
-    // (MOONRAY-5403)
-    {
-        std::lock_guard<std::mutex> guard(mMutex);
-        mFbReceiver.reset();
-    }
+    // Stop the message thread and drop the callbacks before destroying anything
+    // they use, including the mutexes. (MOONRAY-5403)
+    disconnect();
+    mSDK.reset();
+    mFbReceiver.reset();
     delete mSceneContext;
 }
 
@@ -96,18 +127,25 @@ ArrasRenderer::connect(bool resetFailureCount)
     if (resetFailureCount) {
         mFailedConnects = 0;
     } else if (mFailedConnects > mSettings.getMaxConnectRetries()) {
+        fail("Could not connect to Arras");
+        mUpdateActive = false; // stop retrying until the next scene change
         return false;
     }
 
-    // assumes mMutex is held by caller
     std::string url = mSettings.getUrl(*mSDK);
-    if (url.empty()) return false;
+    if (url.empty()) {
+        mFailedConnects++;
+        return false;
+    }
 
     arras4::client::SessionDefinition def = mSettings.getSessionDefinition();
     arras4::client::SessionOptions opts = mSettings.getSessionOptions();
 
-    mConnected = false;
-    mProgress = -1;
+    // Finish with the old session first, so that none of its messages can reach
+    // the new receiver.
+    disconnect();
+    resetReceiver();
+    mFailed = false;
 
     Logger::info("Moonray delegate is connecting to Arras");
     std::string sessionId;
@@ -132,23 +170,14 @@ ArrasRenderer::connect(bool resetFailureCount)
     }
 
     mFailedConnects = 0;
-    mFbReceiver.reset(new mcrt_dataio::ClientReceiverFb);
-    // Setup ClientReceiver console for debugging purposes. This is no impact on the regular
-    // ClientReceiverFb functionality. See more detail at ClientReceiverFb.h comments.
-    mFbReceiver->consoleAutoSetup([&](const arras4::api::MessageContentConstPtr msg) -> bool {
-            mSDK->sendMessage(msg);
-            return true;
-        });
-    mCurrentDenoiseMode = mSettings.getDenoiseMode();
-    mFbReceiver->setBeautyDenoiseMode(mCurrentDenoiseMode);
-
-    mProgress = -1;
+    mPaused = false; // the new session is running
     mFirstMessageSent = false;
     mUpdateActive = true; // make sure endUpdate() sends a message
     mConnected = true;
+    mSessionActive = true;
     hdmLogArras("endConnect");
     Logger::info("Moonray delegate created an Arras session with ID ",sessionId);
-    mStatusString = "Connected";
+    setStatusString("Connected");
     return true;
 }
 
@@ -220,7 +249,7 @@ ArrasRenderer::updateStatusString(mcrt_dataio::ClientReceiverFb::BackendStat sta
     if (mFrameComplete) {
         // NB doesn't actually seem to show up in Houdini : I think the app
         // stops checking for stats too quickly after completion...
-        mStatusString = "Complete"; return;
+        setStatusString("Complete"); return;
     }
 
     switch(stat) {
@@ -229,17 +258,17 @@ ArrasRenderer::updateStatusString(mcrt_dataio::ClientReceiverFb::BackendStat sta
         case mcrt_dataio::ClientReceiverFb::BackendStat::RENDER_PREP_RUN: 
         {
             int percent = (int)(renderPrepProgress*100);
-            mStatusString = "Render Prep " + std::to_string(percent) + "%";
+            setStatusString("Render Prep " + std::to_string(percent) + "%");
             break;
         }
         case mcrt_dataio::ClientReceiverFb::BackendStat::RENDER_PREP_CANCEL:
-            mStatusString = "Canceling Prep";
+            setStatusString("Canceling Prep");
             break;
         case mcrt_dataio::ClientReceiverFb::BackendStat::MCRT:
-            mStatusString = "Shading";
+            setStatusString("Shading");
             break;
         default:
-            mStatusString = "";
+            setStatusString("");
     }
 }
 
@@ -262,14 +291,31 @@ ArrasRenderer::resume()
 }
 
 void
+ArrasRenderer::fail(const std::string& reason)
+{
+    Logger::error(reason);
+    setStatusString(reason);
+    // The next update reconnects and sends the whole scene. Leave mUpdateActive alone:
+    // if a scene change is already waiting, it should do that now.
+    mConnected = false;
+    mFailed = true;
+}
+
+void
 ArrasRenderer::exceptionHandler(const std::exception& e)
 {
-    Logger::error(e.what());
+    if (!mSessionActive) return; // expected while disconnecting
+
+    // The connection is unusable after an exception. A local session also reports why
+    // its process stopped, which statusHandler() receives separately.
+    fail(std::string("Arras connection lost: ") + e.what());
 }
 
 void
 ArrasRenderer::statusHandler(const std::string& msg)
 {
+    if (!mSessionActive) return; // expected while disconnecting
+
     // status message should be JSON
     Json::Value root;
     Json::Reader reader;
@@ -279,10 +325,8 @@ ArrasRenderer::statusHandler(const std::string& msg)
             std::string status = execStatus.asString();
             if (status == "stopped" || status == "stopping") {
                 Json::Value stopReason = root.get("execStoppedReason", Json::Value());
-                Logger::error("Arras session stopped, ",
-                              (stopReason.isString() ? stopReason.asString() : msg));
-                mConnected = false;
-                mStatusString = "Disconnected";
+                fail("Arras session stopped: " +
+                     (stopReason.isString() ? stopReason.asString() : msg));
                 return;
             }
         }
@@ -337,7 +381,8 @@ ArrasRenderer::deallocate(MoonrayOutput output, PixelData& pd)
 float
 ArrasRenderer::getProgress() const
 {
-    return mProgress > 0.0f ? mProgress : 0.0f;
+    const float progress = mProgress;
+    return progress > 0.0f ? progress : 0.0f;
 }
 
 float
@@ -361,56 +406,59 @@ ArrasRenderer::endUpdate()
 {
     // ignore successive endUpdates() with no beginUpdate() between...
     if (!mUpdateActive || mPaused) return;
+
+    // connect() must be called without holding mMutex : see disconnect()
+    if (not mConnected || mSettings.getReconnectRequired()) {
+        connect(mSettings.getReconnectRequired());
+        mSettings.clearReconnectRequired();
+    }
+
+    if (!mConnected || !mSDK->isEngineReady()) return;
+
+    hdmLogArras("sendUpdate");
+    Logger::info("Restarting Arras render");
+
+    // send any changes in the scene context as an RDLMessage
+    scene_rdl2::rdl2::BinaryWriter writer(*mSceneContext);
+    // first message to a session sends complete scene, subsequent messages
+    // send only a delta relative to the last update
+    writer.setDeltaEncoding(mFirstMessageSent);
+
+    // write our data to RDLB and put it in an RDLMessage.
+    mcrt::RDLMessage::Ptr rdlMsg = std::make_shared<mcrt::RDLMessage>();
+    writer.toBytes(rdlMsg->mManifest, rdlMsg->mPayload);
+    if (rdlMsg->mPayload.size() == 0) {
+        // sending an empty message restarts the render, so don't
+        // do it unnecessarily. Send anyway if mSendEmptyUpdate is true
+        if (!mSendEmptyUpdate) {
+            mUpdateActive = false;
+            hdmLogArras("endSendUpdateEmpty");
+            return;
+        }
+    }
+    mSendEmptyUpdate = false;
+    rdlMsg->mForceReload = false;
+
     {
         std::lock_guard<std::mutex> guard(mMutex);
-        if (not mConnected || mSettings.getReconnectRequired()) {
-            connect(mSettings.getReconnectRequired());
-            mSettings.clearReconnectRequired();
-        }
-
-        if (!mConnected || !mSDK->isEngineReady()) return;
-
-        hdmLogArras("sendUpdate");
-        Logger::info("Restarting Arras render");
-
-        // send any changes in the scene context as an RDLMessage
-        scene_rdl2::rdl2::BinaryWriter writer(*mSceneContext);
-        // first message to a session sends complete scene, subsequent messages
-        // send only a delta relative to the last update
-        writer.setDeltaEncoding(mFirstMessageSent);
-
-        // write our data to RDLB and put it in an RDLMessage.
-        mcrt::RDLMessage::Ptr rdlMsg = std::make_shared<mcrt::RDLMessage>();
-        writer.toBytes(rdlMsg->mManifest, rdlMsg->mPayload);
-        if (rdlMsg->mPayload.size() == 0) {
-            // sending an empty message restarts the render, so don't
-            // do it unnecessarily. Send anyway if mSendEmptyUpdate is true
-            if (!mSendEmptyUpdate) {
-                mUpdateActive = false;
-                hdmLogArras("endSendUpdateEmpty");
-                return;
-            }
-        }
-        mSendEmptyUpdate = false;
-        rdlMsg->mForceReload = false;
-
         // Set the frame id (aka sync id) so that we can tell when we
         // start receiving frames associated with this update
         rdlMsg->mSyncId = ++mLatestUpdateFrameId;
-
-        // Send the render data to the computation
-        try {
-            mSDK->sendMessage(rdlMsg);
-        } catch (std::exception& ex) {
-            Logger::error("RDL message send failed: ",ex.what());
-            hdmLogArras("sendUpdateFailed");
-        }
-        mFirstMessageSent = true; // we've now sent the first message
         mFrameComplete = false;   // we don't have a complete render of the last update...
+    }
 
-        mUpdateActive = false;
-        hdmLogArras("endSendUpdate");
-    } // drop the lock before doing commit
+    // Send the render data to the computation. Don't hold mMutex : sending a large scene
+    // can block, and the message thread must keep receiving meanwhile.
+    try {
+        mSDK->sendMessage(rdlMsg);
+    } catch (std::exception& ex) {
+        hdmLogArras("sendUpdateFailed");
+        fail(std::string("RDL message send failed: ") + ex.what());
+    }
+    mFirstMessageSent = true; // we've now sent the first message
+
+    mUpdateActive = false;
+    hdmLogArras("endSendUpdate");
 
     // commit all changes on the context to prep
     // for next delta
@@ -422,8 +470,8 @@ ArrasRenderer::isFrameComplete() const
 {
     // Asks whether the current image in mFbReceiver is a complete render of the last update sent
     // out. Sending a new update sets this immediately to false, until a new image comes in that
-    // completes the render of the new update.
-    return !mUpdateActive && mFrameComplete;
+    // completes the render of the new update. No image will come from a failed renderer.
+    return !mUpdateActive && (mFrameComplete || mFailed);
 }
 
 }

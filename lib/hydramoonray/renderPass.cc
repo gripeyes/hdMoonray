@@ -256,12 +256,20 @@ HdMoonray_RenderPass::renderProduct(const HdRenderSettings::RenderProduct& produ
         std::cout << "  Generate Only option enabled, skipping render" << std::endl;
     } else {
         std::cout << "Starting render..." << std::endl;
-        mRenderDelegate.renderer().endUpdate();
-        while (!mRenderDelegate.renderer().isFrameComplete()) {
+        Renderer& renderer = mRenderDelegate.renderer();
+        renderer.endUpdate();
+        while (!renderer.isFrameComplete()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            // The first call may not have been able to send the scene, because the renderer
+            // was still connecting or starting. This does nothing once it has been sent.
+            renderer.endUpdate();
         }
-    
-        std::cout << "Product " << product.name << " render complete" << std::endl;
+
+        if (renderer.hasFailed()) {
+            Logger::error("Product ", product.name, " failed: ", renderer.getStatusString());
+        } else {
+            std::cout << "Product " << product.name << " render complete" << std::endl;
+        }
     }
     // write rdl if requested
     std::string rdlOutput = mRenderDelegate.options().getRdlOutput();

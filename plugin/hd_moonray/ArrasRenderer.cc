@@ -77,6 +77,7 @@ ArrasRenderer::applySettings(const RenderSettings& settings)
         // endUpdate() does nothing without this, leaving the change until the next scene edit
         mUpdateActive = true;
     }
+    std::lock_guard<std::mutex> guard(mMutex);
     if (mCurrentDenoiseMode != mSettings.getDenoiseMode()) {
         mCurrentDenoiseMode = mSettings.getDenoiseMode();
         if (mFbReceiver) {
@@ -207,7 +208,13 @@ ArrasRenderer::messageHandler(const arras4::api::Message& msg)
                       " status=", frameMsg->getStatus(),
                       " numBuffers=", frameMsg->mHeader.mNumBuffers);
 
-        mFbReceiver->decodeProgressiveFrame(*frameMsg, true, [&]() {} /*no-op callback*/);
+        try {
+            mFbReceiver->decodeProgressiveFrame(*frameMsg, true, [&]() {} /*no-op callback*/);
+        } catch (const std::exception& e) {
+            // An exception leaving this function would terminate the application
+            fail(std::string("Could not decode a rendered frame: ") + e.what());
+            return;
+        }
 
         // update progress. This may be -1.0 if mFbReceiver has received no images at all.
         // After the first received image, it should remain >= 0.0
@@ -357,6 +364,9 @@ ArrasRenderer::allocate(MoonrayOutput output, PixelData& pd, const PixelSize& re
 bool
 ArrasRenderer::resolve(MoonrayOutput output, PixelData& pd, bool forceUpdate)
 {
+    // connect() replaces mFbReceiver
+    std::lock_guard<std::mutex> guard(mMutex);
+
     // mProgress < 0 indicates that mFbReceiver hasn't received any images yet,
     if (mProgress < 0) return false;
 

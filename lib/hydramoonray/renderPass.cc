@@ -25,8 +25,16 @@ HdMoonray_RenderPass::~HdMoonray_RenderPass()
 bool
 HdMoonray_RenderPass::IsConverged() const
 {
+    // Products are rendered inside _Execute(), which decides if they need rendering again.
     if (mProductRenderComplete) {
         return true;
+    }
+
+    // Sync may have changed the scene since the last frame completed. Hydra must call
+    // _Execute() again to send the change, even if the last image was already final.
+    if (mRenderDelegate.renderer().isUpdateActive()) {
+        mDeferIsConverged = false;
+        return false;
     }
 
     // This oddness is to work around a Hydra bug that has been reported to pixar.

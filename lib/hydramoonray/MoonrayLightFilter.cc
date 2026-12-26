@@ -10,6 +10,7 @@
 #include "shader_utils.h"
 #include "tokens.h"
 
+#include <pxr/imaging/hd/light.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/usd/usdLux/tokens.h>
@@ -45,7 +46,7 @@ namespace hdMoonray {
 HdDirtyBits
 MoonrayLightFilter::GetInitialDirtyBitsMask() const
 {
-    return HdChangeTracker::DirtyParams;
+    return HdLight::AllDirty;
 }
 
 void
@@ -249,7 +250,10 @@ MoonrayLightFilter::Sync(HdSceneDelegate *sceneDelegate,
         return;
     }
 
-    if ((*dirtyBits) & HdChangeTracker::DirtyParams) {
+    // Hydra sends light dirty bits for light filters: DirtyResource for
+    // "inputs:" and DirtyTransform when the filter is moved.
+    if ((*dirtyBits) &
+        (HdLight::DirtyParams | HdLight::DirtyResource | HdLight::DirtyTransform)) {
         UpdateGuard guard(renderDelegate, mLightFilter);
         syncParams(access, renderDelegate);
     }

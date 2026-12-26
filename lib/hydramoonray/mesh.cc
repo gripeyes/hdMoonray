@@ -203,7 +203,10 @@ HdMoonray_Mesh::syncSubdivScheme(const HdMeshTopology& topology,
     int rdlScheme = rdlSubdSchemeCatClark; // moonray default
     if (subdScheme == PxOsdOpenSubdivTokens->bilinear) rdlScheme = rdlSubdSchemeBilinear;
     // scheme "loop" is not supported by Moonray, and replaced by "catClark"
-    mGeometry.set(rdlAttrSubdScheme, rdlScheme);
+    static TfToken subdSchemeToken("moonray:subd_scheme");
+    if (not isPrimvarUsed(subdSchemeToken)) {
+        mGeometry.set(rdlAttrSubdScheme, rdlScheme);
+    }
 
     // This is the "complexity" menu item in usdview (low=0, medium=1, ...)
     // There is a topology.GetRefineLevel() but it appears to always be a copy of
@@ -214,7 +217,10 @@ HdMoonray_Mesh::syncSubdivScheme(const HdMeshTopology& topology,
                      renderDelegate.options().getForcePolygon() ||
                      subdScheme == PxOsdOpenSubdivTokens->none ||
                      refineLevel == 0;
-    mGeometry.set(rdlAttrIsSubd, !polygons);
+    static TfToken isSubdToken("moonray:is_subd");
+    if (not isPrimvarUsed(isSubdToken)) {
+        mGeometry.set(rdlAttrIsSubd, !polygons);
+    }
 
     // mesh resolution, adaptive error and smooth_normals can be overridden
     // by primvars, so check before overwriting
@@ -255,7 +261,10 @@ HdMoonray_Mesh::syncSubdivTags(const PxOsdSubdivTags& tags)
     if (t == PxOsdOpenSubdivTokens->none)          rdlValue = rdlSubdBoundaryNone;
     else if (t == PxOsdOpenSubdivTokens->edgeOnly) rdlValue = rdlSubdBoundaryEdgeOnly;
     else                                           rdlValue = rdlSubdBoundaryEdgeAndCorner;
-    mGeometry.set(rdlAttrSubdBoundary, rdlValue);
+    static TfToken subdBoundaryToken("moonray:subd_boundary");
+    if (not isPrimvarUsed(subdBoundaryToken)) {
+        mGeometry.set(rdlAttrSubdBoundary, rdlValue);
+    }
 
     t = tags.GetFaceVaryingInterpolationRule();
     if (t == PxOsdOpenSubdivTokens->none)              rdlValue = rdlSubdFvarLinearNone;
@@ -265,7 +274,10 @@ HdMoonray_Mesh::syncSubdivTags(const PxOsdSubdivTags& tags)
     else if (t == PxOsdOpenSubdivTokens->boundaries)   rdlValue =  rdlSubdFvarLinearBoundaries;
     else if (t == PxOsdOpenSubdivTokens->all)          rdlValue = rdlSubdFvarLinearAll;
     else                                               rdlValue = rdlSubdFvarLinearCornersOnly;
-    mGeometry.set(rdlAttrSubdFvarLinear, rdlValue);
+    static TfToken subdFvarLinearToken("moonray:subd_fvar_linear");
+    if (not isPrimvarUsed(subdFvarLinearToken)) {
+        mGeometry.set(rdlAttrSubdFvarLinear, rdlValue);
+    }
 
 
     VtIntArray vi = tags.GetCreaseIndices();

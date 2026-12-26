@@ -167,7 +167,7 @@ HdMoonray_RenderDelegate::GetRenderStats() const
         static const TfToken totalClockTime("totalClockTime");
         stats[totalClockTime] = mScene.renderer()->getElapsedSeconds();
         static const TfToken rpAnn("renderProgressAnnotation");
-        const std::string& status = mScene.renderer()->getStatusString();
+        const std::string status = mScene.renderer()->getStatusString();
         if (!status.empty()) {
             stats[rpAnn] = status;
         }

@@ -148,7 +148,7 @@ ArrasRenderer::connect(bool resetFailureCount)
     mConnected = true;
     hdmLogArras("endConnect");
     Logger::info("Moonray delegate created an Arras session with ID ",sessionId);
-    mStatusString = "Connected";
+    setStatusString("Connected");
     return true;
 }
 
@@ -220,7 +220,7 @@ ArrasRenderer::updateStatusString(mcrt_dataio::ClientReceiverFb::BackendStat sta
     if (mFrameComplete) {
         // NB doesn't actually seem to show up in Houdini : I think the app
         // stops checking for stats too quickly after completion...
-        mStatusString = "Complete"; return;
+        setStatusString("Complete"); return;
     }
 
     switch(stat) {
@@ -229,17 +229,17 @@ ArrasRenderer::updateStatusString(mcrt_dataio::ClientReceiverFb::BackendStat sta
         case mcrt_dataio::ClientReceiverFb::BackendStat::RENDER_PREP_RUN: 
         {
             int percent = (int)(renderPrepProgress*100);
-            mStatusString = "Render Prep " + std::to_string(percent) + "%";
+            setStatusString("Render Prep " + std::to_string(percent) + "%");
             break;
         }
         case mcrt_dataio::ClientReceiverFb::BackendStat::RENDER_PREP_CANCEL:
-            mStatusString = "Canceling Prep";
+            setStatusString("Canceling Prep");
             break;
         case mcrt_dataio::ClientReceiverFb::BackendStat::MCRT:
-            mStatusString = "Shading";
+            setStatusString("Shading");
             break;
         default:
-            mStatusString = "";
+            setStatusString("");
     }
 }
 
@@ -282,7 +282,7 @@ ArrasRenderer::statusHandler(const std::string& msg)
                 Logger::error("Arras session stopped, ",
                               (stopReason.isString() ? stopReason.asString() : msg));
                 mConnected = false;
-                mStatusString = "Disconnected";
+                setStatusString("Disconnected");
                 return;
             }
         }
@@ -338,7 +338,8 @@ ArrasRenderer::deallocate(MoonrayOutput output, PixelData& pd)
 float
 ArrasRenderer::getProgress() const
 {
-    return mProgress > 0.0f ? mProgress : 0.0f;
+    const float progress = mProgress;
+    return progress > 0.0f ? progress : 0.0f;
 }
 
 float

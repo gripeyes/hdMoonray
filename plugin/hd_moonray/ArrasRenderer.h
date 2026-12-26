@@ -85,10 +85,10 @@ private:
 
     // render progress value from the last received image.
     // -1 if no images have been received at all
-    float mProgress{-1};
+    std::atomic<float> mProgress{-1};
 
     // elapsed render time
-    float mElapsedSeconds{0};
+    std::atomic<float> mElapsedSeconds{0};
 
     // have we sent the first message to the current session?
     bool mFirstMessageSent{false};
@@ -101,7 +101,7 @@ private:
     uint32_t mLatestUpdateFrameId{0};
 
     // have we received a complete render of the last sent update?
-    bool mFrameComplete{false};
+    std::atomic<bool> mFrameComplete{false};
 
     // number of successive connection failures
     int mFailedConnects{0};

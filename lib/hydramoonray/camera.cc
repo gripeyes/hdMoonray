@@ -161,12 +161,14 @@ HdMoonray_Camera::updateCamera(HdSceneDelegate* sceneDelegate, HdMoonray_RenderD
         (mClass == HdMoonrayTokens->PerspectiveCamera || 
          mClass == HdMoonrayTokens->OrthographicCamera)) {
         
-        // These are in mm in USD and RDL, but Hydra uses cm, so we need to multiply by 10
-        float apertureWidth  = 10*GetHorizontalAperture();
-        float apertureHeight = 10*GetVerticalAperture();
+        // These are in mm in USD and RDL, but Hydra uses cm, so we need to multiply by 10.
+        // An RDL orthographic camera is in scene units, as it is in Hydra.
+        const float apertureScale = mClass == HdMoonrayTokens->OrthographicCamera ? 1.0f : 10.0f;
+        float apertureWidth  = apertureScale*GetHorizontalAperture();
+        float apertureHeight = apertureScale*GetVerticalAperture();
         float focalLength    = 10*GetFocalLength();
-        float horizOffset    = 10*GetHorizontalApertureOffset();
-        float vertOffset     = 10*GetVerticalApertureOffset();
+        float horizOffset    = apertureScale*GetHorizontalApertureOffset();
+        float vertOffset     = apertureScale*GetVerticalApertureOffset();
    
         mNear = GetClippingRange().GetMin();
         mFar  = GetClippingRange().GetMax();

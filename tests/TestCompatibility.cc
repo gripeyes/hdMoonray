@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#include <hydramoonray/ValueConverter.h>
+#include <hydramoonray/mesh.h>
+#include <hydramoonray/renderPass.h>
+#include <hydramoonray/shader_utils.h>
+
+#include <pxr/usd/sdf/assetPath.h>
+#include <scene_rdl2/scene/rdl2/SceneContext.h>
+
+#include <iostream>
+#include <stdexcept>
+
+using namespace pxr;
+using namespace hdMoonray;
+using namespace scene_rdl2::rdl2;
+
+namespace {
+
+void require(bool condition, const char* message)
+{
+    if (!condition) throw std::runtime_error(message);
+}
+
+void testRenderRoute()
+{
+    require(useRenderPassState(false, false, false),
+            "missing RenderSettings did not use render-pass state");
+    require(useRenderPassState(true, true, false),
+            "Houdini viewport did not use render-pass state");
+    require(useRenderPassState(true, false, true),
+            "client-owned AOV buffers selected direct product rendering");
+    require(!useRenderPassState(true, false, false),
+            "unbound batch product did not select direct rendering");
+}
+
+void testMeshResolution()
+{
+    require(meshResolutionForDisplayStyle(true, 8) == 1.0f,
+            "polygon display refinement changed displacement resolution");
+    require(meshResolutionForDisplayStyle(false, 8) == 256.0f,
+            "subdivision display refinement lost its existing resolution");
+}
+
+void testReservedAttributeMaps()
+{
+    HdMaterialNode node;
+    node.identifier = TfToken("AttributeMap");
+    node.parameters[TfToken("primitive_attribute_name")] = VtValue(std::string("P"));
+    require(reservedAttributeMapMode(node) == 1, "P did not select position mode");
+    node.parameters[TfToken("primitive_attribute_name")] = VtValue(std::string("N"));
+    require(reservedAttributeMapMode(node) == 3, "N did not select normal mode");
+    node.parameters[TfToken("primitive_attribute_name")] = VtValue(std::string("custom"));
+    require(reservedAttributeMapMode(node) == -1, "custom attribute was rewritten");
+    node.parameters[TfToken("primitive_attribute_name")] = VtValue(std::string("P"));
+    node.parameters[TfToken("map_type")] = VtValue(TfToken("primitive attribute"));
+    require(reservedAttributeMapMode(node) == -1, "explicit map_type was overwritten");
+}
+
+void testValueConversions()
+{
+    SceneContext context;
+    context.setProxyModeEnabled(true);
+
+    SceneObject* image = context.createSceneObject("UsdUVTexture", "/test/image");
+    const Attribute* file = image->getSceneClass().getAttribute("file");
+    require(file && file->getType() == TYPE_STRING, "UsdUVTexture.file unavailable");
+
+    image->beginUpdate();
+    ValueConverter::setAttribute(image, file,
+        VtValue(SdfAssetPath("authored.tx", "/resolved/authored.tx")));
+    image->endUpdate();
+    require(image->get(AttributeKey<String>(*file)) == "/resolved/authored.tx",
+            "resolved asset path was not used");
+
+    image->beginUpdate();
+    ValueConverter::setAttribute(image, file, VtValue(SdfAssetPath("fallback.tx")));
+    image->endUpdate();
+    require(image->get(AttributeKey<String>(*file)) == "fallback.tx",
+            "authored asset path fallback was not used");
+
+    SceneObject* material = context.createSceneObject("DwaBaseMaterial", "/test/material");
+    const Attribute* interpolation =
+        material->getSceneClass().getAttribute("iridescence_interpolations");
+    require(interpolation && interpolation->getType() == TYPE_INT_VECTOR,
+            "DwaBaseMaterial interpolation attribute unavailable");
+    material->beginUpdate();
+    ValueConverter::setAttribute(material, interpolation, VtValue(TfToken("linear")));
+    material->endUpdate();
+    const IntVector& values = material->get(AttributeKey<IntVector>(*interpolation));
+    require(!values.empty(), "interpolation conversion produced an empty vector");
+    for (Int value : values) require(value == 1, "linear interpolation conversion was incorrect");
+
+    material->beginUpdate();
+    ValueConverter::setAttribute(material, interpolation, VtValue(TfToken("hermite")));
+    material->endUpdate();
+    for (Int value : material->get(AttributeKey<IntVector>(*interpolation))) {
+        require(value == 4, "Houdini hermite interpolation conversion was incorrect");
+    }
+
+    material->beginUpdate();
+    ValueConverter::setAttribute(material, interpolation, VtValue(std::string("catmull-rom")));
+    material->endUpdate();
+    for (Int value : material->get(AttributeKey<IntVector>(*interpolation))) {
+        require(value == 5, "string interpolation conversion was incorrect");
+    }
+}
+
+} // namespace
+
+int main()
+{
+    try {
+        testRenderRoute();
+        testMeshResolution();
+        testReservedAttributeMaps();
+        testValueConversions();
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+    return 0;
+}

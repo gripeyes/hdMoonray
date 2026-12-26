@@ -119,6 +119,9 @@ add_subdirectory(plugin)
 add_subdirectory(cmd)
 add_subdirectory(sessions)
 add_subdirectory(hats)
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()
 
 # ================================================
 # Install

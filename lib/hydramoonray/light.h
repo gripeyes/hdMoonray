@@ -51,6 +51,9 @@ private:
                         pxr::HdSceneDelegate *sceneDelegate,
                         HdMoonray_RenderDelegate& renderDelegate);
 
+    /// Factor from the UsdLux to the MoonRay intensity of a normalized light
+    float normalizeScale() const;
+
     void fixLightXform(pxr::GfMatrix4d& mat);
 
     pxr::TfToken mType;

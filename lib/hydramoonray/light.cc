@@ -121,7 +121,6 @@ HdMoonray_Light::rdlClassName(const SdfPath& id,
     mRectToSpotlight = false;
 
     VtValue v = sceneDelegate->GetLightParamValue(id, HdMoonrayTokens->moonray_class);
-    bool isRectLight = false;
     if (v.IsHolding<TfToken>()) {
         // moonray:class is specified
         TfToken rdlClassToken = v.UncheckedGet<TfToken>();
@@ -144,11 +143,6 @@ HdMoonray_Light::rdlClassName(const SdfPath& id,
             return luxRdlClass;
         }
 
-        if (rdlClassToken == HdMoonrayTokens->RectLight) {
-            isRectLight = true;
-            mRectToSpotlight = isUsdShapedLight(id, sceneDelegate);
-        }
-
         // Issue a warning if the moonray:class does not match the Lux type:
         bool warning = false;
         if (rdlClassToken == HdMoonrayTokens->SpotLight) {
@@ -160,7 +154,7 @@ HdMoonray_Light::rdlClassName(const SdfPath& id,
             Logger::warn(id, ".moonray:class: '", rdlClassName,
                          "' may not be compatible with USD light type '", mType.GetString(), "'");
         }
-        mRectToSpotlight = isRectLight && isUsdShapedLight(id, sceneDelegate);
+        mRectToSpotlight = mType == HdPrimTypeTokens->rectLight && rdlClassToken == HdMoonrayTokens->SpotLight;
         return rdlClassName;
     }
     
@@ -334,6 +328,13 @@ HdMoonray_Light::syncParams(const SdfPath& id,
         }
 
 
+        if (attrName == "apply_scene_scale") {
+            // UsdLux normalizes by the area in scene units. MoonRay would also divide by pi and by the
+            // square of the scene scale.
+            (*attrIt).set(false);
+            continue;
+        }
+
         // Find the equivalent Lux attribute
         static const std::map<std::string,TfToken> map = {
             { "color", HdLightTokens->color },
@@ -353,6 +354,14 @@ HdMoonray_Light::syncParams(const SdfPath& id,
         auto mapIt = map.find(attrName);
         if (mapIt != map.end()) {
             TfToken luxName = mapIt->second;
+            if (luxName == HdLightTokens->normalize && mType == HdPrimTypeTokens->distantLight) {
+                // the radiance of a distant light without an angle is only defined by its illuminance
+                val = sceneDelegate->GetLightParamValue(id, HdLightTokens->angle);
+                if (val.IsHolding<float>() && val.UncheckedGet<float>() <= 0.0f) {
+                    (*attrIt).set(true);
+                    continue;
+                }
+            }
             if (attrName == "spread") {
                 float coneAngle = 90; // USD default value
                 val = sceneDelegate->GetLightParamValue(id, pxr::HdLightTokens->shapingConeAngle);
@@ -444,6 +453,25 @@ HdMoonray_Light::syncParams(const SdfPath& id,
     }
 }
 
+float
+HdMoonray_Light::normalizeScale() const
+{
+    static const std::string normalized("normalized");
+    if (!mMoonrayLight.hasAttribute(normalized) ||
+        !mMoonrayLight.sceneObject()->get<rdl2::Bool>(normalized)) {
+        return 1.0f;
+    }
+    if (mMoonrayLight.className() == "DistantLight") {
+        // UsdLux divides by pi * sin^2 of the half angle, MoonRay by sin^2
+        return static_cast<float>(M_1_PI);
+    }
+    if (mType == HdPrimTypeTokens->sphereLight && mMoonrayLight.className() == "SpotLight") {
+        // UsdLux divides by the area of the sphere, MoonRay by the area of the lens
+        return 0.25f;
+    }
+    return 1.0f;
+}
+
 void
 HdMoonray_Light::syncFilterList(const SdfPath& id,
                       HdSceneDelegate *sceneDelegate,
@@ -514,8 +542,8 @@ HdMoonray_Light::Sync(HdSceneDelegate *sceneDelegate,
 
     if ((*dirtyBits) & HdLight::DirtyParams) {
         setOn(intensity > 0, renderDelegate);
-        mMoonrayLight.set("intensity", intensity);
         syncParams(id, sceneDelegate, renderDelegate);
+        mMoonrayLight.set("intensity", intensity * normalizeScale());
         syncFilterList(id, sceneDelegate, renderDelegate);
         // querying "lightLink" will return a token used to name the "category" that
         // holds all geometry that this light links to. This value will later be

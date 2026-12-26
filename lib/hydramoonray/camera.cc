@@ -85,6 +85,8 @@ HdMoonray_Camera::Sync(HdSceneDelegate* sceneDelegate,
     if (newClass != mClass) {
         mClass = newClass;
         mMoonrayCamera = MoonrayObject();
+        mOverrides.clear();
+        if (this == pCamera) pCamera = nullptr; // so that the new object gets used
     } else if (mMoonrayCamera.isValid()) {
         updateCamera(sceneDelegate, renderDelegate, bits);
     }
@@ -117,6 +119,13 @@ HdMoonray_Camera::createCamera(HdSceneDelegate* sceneDelegate, HdMoonray_RenderD
     return nullptr;
 }
 
+static float
+getSceneScale(const HdMoonray_RenderDelegate& renderDelegate)
+{
+    const rdl2::SceneVariables& sv(renderDelegate.sceneContext().getSceneVariables());
+    return sv.get(rdl2::SceneVariables::sSceneScaleKey);
+}
+
 // update the existing RDL camera (mCamera) based on the Hydra values and dirty mask
 // mCamera must exist when this is called, and mMutex must be locked
 void
@@ -125,6 +134,12 @@ HdMoonray_Camera::updateCamera(HdSceneDelegate* sceneDelegate, HdMoonray_RenderD
     const SdfPath& id = GetId();
     UpdateGuard guard(renderDelegate, mMoonrayCamera);
     
+    // the window policy is applied together with the params
+    if (bits & HdCamera::DirtyBits::DirtyWindowPolicy) {
+        bits |= HdCamera::DirtyBits::DirtyParams;
+    }
+
+    const std::pair<float, float> previousShutter = getShutterInterval();
     VtValue v = sceneDelegate->GetCameraParamValue(id, HdCameraTokens->shutterOpen);
     if (not v.IsEmpty()) {
         mShutterOpen = (v.IsHolding<double>()) ? (v.UncheckedGet<double>()) : v.Get<float>();
@@ -133,6 +148,25 @@ HdMoonray_Camera::updateCamera(HdSceneDelegate* sceneDelegate, HdMoonray_RenderD
     v = sceneDelegate->GetCameraParamValue(id, HdCameraTokens->shutterClose);
     if (not v.IsEmpty()) {
         mShutterClose = (v.IsHolding<double>()) ? (v.UncheckedGet<double>()) : v.Get<float>();
+    }
+
+    // the transform is sampled at the shutter times
+    if (getShutterInterval() != previousShutter) {
+        bits |= HdCamera::DirtyBits::DirtyTransform;
+    }
+
+    // Revert the attributes that are no longer overridden, before the values from Hydra are set
+    if (bits & DirtyBits::DirtyParams) {
+        mSceneScale = getSceneScale(renderDelegate);
+        for (auto it = mOverrides.begin(); it != mOverrides.end(); ) {
+            if (sceneDelegate->GetCameraParamValue(id, TfToken("moonray:" + *it)).IsEmpty()) {
+                mMoonrayCamera.setToDefault(*it);
+                bits |= HdCamera::DirtyBits::DirtyTransform;
+                it = mOverrides.erase(it);
+            } else {
+                ++it;
+            }
+        }
     }
 
     // update the inverse view matrix (in RDL this is node_xform)
@@ -161,12 +195,13 @@ HdMoonray_Camera::updateCamera(HdSceneDelegate* sceneDelegate, HdMoonray_RenderD
         (mClass == HdMoonrayTokens->PerspectiveCamera || 
          mClass == HdMoonrayTokens->OrthographicCamera)) {
         
-        // These are in mm in USD and RDL, but Hydra uses cm, so we need to multiply by 10.
+        // These are in scene units in Hydra, and in mm in RDL. The size of the lens depends on this.
         // An RDL orthographic camera is in scene units, as it is in Hydra.
-        const float apertureScale = mClass == HdMoonrayTokens->OrthographicCamera ? 1.0f : 10.0f;
+        const float unitToMm = 1000.0f*mSceneScale;
+        const float apertureScale = mClass == HdMoonrayTokens->OrthographicCamera ? 1.0f : unitToMm;
         float apertureWidth  = apertureScale*GetHorizontalAperture();
         float apertureHeight = apertureScale*GetVerticalAperture();
-        float focalLength    = 10*GetFocalLength();
+        float focalLength    = unitToMm*GetFocalLength();
         float horizOffset    = apertureScale*GetHorizontalApertureOffset();
         float vertOffset     = apertureScale*GetVerticalApertureOffset();
    
@@ -227,14 +262,12 @@ HdMoonray_Camera::updateCamera(HdSceneDelegate* sceneDelegate, HdMoonray_RenderD
             VtValue val = sceneDelegate->GetCameraParamValue(id, TfToken("moonray:"+attrName));
             if (!val.IsEmpty()) {
                 (*it).set(val);
+                mOverrides.insert(attrName);
             }
-            // TO DO: we should revert any attributes that are no longer set, but we don't have a way to know which ones those are
         }
         mParamsChanged = true;
     }
 
-    // DirtyBits::DirtyWindowPolicy)
-    //      The value of GetWindowPolicy() was already updated by HdCamera::Sync()
     // DirtyBits::DirtyClipPlanes) 
     //      arbitrary clipping planes, not supported by Moonray
 }
@@ -258,10 +291,10 @@ HdMoonray_Camera::setAsPrimaryCamera(HdMoonray_RenderDelegate& renderDelegate, d
     }
     createCameraInternal(mSceneDelegate, renderDelegate);
 
-    if (aspectRatio != mDesiredAspectRatio) {
+    if (aspectRatio != mDesiredAspectRatio || getSceneScale(renderDelegate) != mSceneScale) {
         mDesiredAspectRatio = aspectRatio;
         if (mMoonrayCamera.isValid()) {
-            // will adjust camera to match mDesiredAspectRatio
+            // will adjust camera to match mDesiredAspectRatio and the scene scale
             updateCamera(mSceneDelegate, renderDelegate, HdCamera::DirtyBits::DirtyParams);
         }
     }

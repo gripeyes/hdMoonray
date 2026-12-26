@@ -7,6 +7,8 @@
 #include <pxr/imaging/hd/camera.h>
 
 #include <mutex>
+#include <set>
+#include <string>
 
 namespace hdMoonray {
 
@@ -53,6 +55,11 @@ private:
     // the aperture ratio of the camera may be adjusted to match by updateCamera()
     double mDesiredAspectRatio = 0;  
     
+    // scene scale used to convert the lens to mm. 0 until the lens is set
+    float mSceneScale = 0;
+
+    std::set<std::string> mOverrides; // attributes set by moonray:<attribute>
+
     pxr::TfToken mClass; // moonray:class
     mutable bool mXformChanged = true;
     mutable bool mProjChanged = true;

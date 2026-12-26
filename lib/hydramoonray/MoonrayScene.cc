@@ -187,7 +187,7 @@ MoonrayScene::setCategory(const MoonrayObject& obj,
 {
     std::lock_guard<std::mutex> lock(mCategoriesMutex);
     if (mCategoryContents[type][category].emplace(obj).second) {
-        mCategoriesChanged = true;
+        mAssignmentsChanged = true;
     }
 }
 
@@ -198,16 +198,23 @@ MoonrayScene::releaseCategory(const MoonrayObject& obj,
 {
     std::lock_guard<std::mutex> lock(mCategoriesMutex);
     if (mCategoryContents[type][category].erase(obj)) {
-        mCategoriesChanged = true;
+        mAssignmentsChanged = true;
     }
 }
 
-bool
-MoonrayScene::consumeCategoryChanges()
+void
+MoonrayScene::setAssignmentsChanged()
 {
     std::lock_guard<std::mutex> lock(mCategoriesMutex);
-    const bool changed = mCategoriesChanged;
-    mCategoriesChanged = false;
+    mAssignmentsChanged = true;
+}
+
+bool
+MoonrayScene::consumeAssignmentChanges()
+{
+    std::lock_guard<std::mutex> lock(mCategoriesMutex);
+    const bool changed = mAssignmentsChanged;
+    mAssignmentsChanged = false;
     return changed;
 }
 
@@ -307,7 +314,7 @@ MoonrayScene::removeLight()
             mDefaultLight.endUpdate();
         } else {
             // these will cause updateAssignmentFromCategories to create mDefaultLight:
-            mCategoriesChanged = true;
+            mAssignmentsChanged = true;
             mRenderDelegate.markAllRprimsDirty(pxr::HdChangeTracker::DirtyCategories);
         }
     }

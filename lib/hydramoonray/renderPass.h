@@ -38,8 +38,8 @@ protected:
     void _Sync() override;
 
 private:
-    // update the light sets of all geometry if light linking has changed
-    void refreshLightAssignments();
+    // update the geometry if the lights, shaders or fields it uses were replaced
+    void refreshGeometry();
 
     void setupSceneVars(HdMoonray_Camera* camera,
                         int imageWidth, int imageHeight);

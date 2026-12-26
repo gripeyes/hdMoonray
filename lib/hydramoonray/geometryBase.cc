@@ -160,8 +160,8 @@ HdMoonray_GeometryBase::syncPrimitiveAttributes()
 }
 
 void
-HdMoonray_GeometryBase::refreshLightAssignments(HdSceneDelegate* sceneDelegate,
-                                              HdMoonray_RenderDelegate& renderDelegate)
+HdMoonray_GeometryBase::refreshAssignments(HdSceneDelegate* sceneDelegate,
+                                           HdMoonray_RenderDelegate& renderDelegate)
 {
     if (!sceneDelegate || mGeometry.isNull()) return;
     UpdateGuard guard(renderDelegate, mGeometry);

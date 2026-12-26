@@ -8,6 +8,8 @@
 #include <pxr/imaging/hd/material.h>
 #include <pxr/imaging/hd/rprim.h>
 
+#include <atomic>
+
 namespace hdMoonray {
 
 class HdMoonray_RenderDelegate;
@@ -37,10 +39,11 @@ public:
 
 private:
 
-    MoonrayObject getSurface(HdMoonray_RenderDelegate&, pxr::HdSceneDelegate*, bool canReturnNull = true);
+    MoonrayObject getSurface(HdMoonray_RenderDelegate&, pxr::HdSceneDelegate*);
     MoonrayObject getDisplacement(HdMoonray_RenderDelegate&, pxr::HdSceneDelegate*);
     MoonrayObject getVolumeShader(HdMoonray_RenderDelegate&, pxr::HdSceneDelegate*);
 
+    std::atomic<bool> mAssigned{false}; // true once any geometry uses this material
     bool mSurfaceDirty = true;
     bool mDisplacementDirty = true;
     bool mVolumeShaderDirty = true;

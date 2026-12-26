@@ -38,11 +38,8 @@ HdMoonray_Volume::GetInitialDirtyBitsMask() const
     return HdChangeTracker::AllDirty;
 }
 
-void 
-HdMoonray_Volume::syncAttributes(HdSceneDelegate* sceneDelegate, 
-                            HdMoonray_RenderDelegate& renderDelegate,
-                            HdDirtyBits* dirtyBits,
-                            const TfToken& reprToken)
+void
+HdMoonray_Volume::syncFields(HdSceneDelegate* sceneDelegate)
 {
     auto fields(sceneDelegate->GetVolumeFieldDescriptors(GetId()));
     const std::string* filePath = nullptr;
@@ -75,6 +72,24 @@ HdMoonray_Volume::syncAttributes(HdSceneDelegate* sceneDelegate,
             }
         }
     }
+}
+
+void
+HdMoonray_Volume::refreshFields(HdSceneDelegate* sceneDelegate,
+                                HdMoonray_RenderDelegate& renderDelegate)
+{
+    if (mGeometry.isNull()) return;
+    UpdateGuard guard(renderDelegate, mGeometry);
+    syncFields(sceneDelegate);
+}
+
+void 
+HdMoonray_Volume::syncAttributes(HdSceneDelegate* sceneDelegate, 
+                            HdMoonray_RenderDelegate& renderDelegate,
+                            HdDirtyBits* dirtyBits,
+                            const TfToken& reprToken)
+{
+    syncFields(sceneDelegate);
 
     // base class handles transform and double-sided
     HdMoonray_GeometryBase::syncAttributes(sceneDelegate, renderDelegate, dirtyBits, reprToken);
@@ -114,6 +129,7 @@ HdMoonray_OpenVdbAsset::Sync(HdSceneDelegate *sceneDelegate,
         mName = v.Get<TfToken>();
         v = sceneDelegate->GetLightParamValue(id, HdMoonrayTokens->fieldIndex);
         mIndex = (not v.IsEmpty()) ? v.Get<int>() : -1;
+        HdMoonray_RenderDelegate::get(renderParam).scene().setVolumeFieldsChanged();
     }
     *dirtyBits = Clean;
     hdmLogSyncEnd(id);

@@ -5,6 +5,7 @@
 #include "renderBuffer.h"
 #include "renderDelegate.h"
 #include "geometryBase.h"
+#include "volume.h"
 
 #include "camera.h"
 #include "tokens.h"
@@ -285,19 +286,30 @@ HdMoonray_RenderPass::renderProduct(const HdRenderSettings::RenderProduct& produ
     }
 }
 
-// The lights in a light-link category can change while the geometry linked to it does not,
-// in which case Hydra has no reason to sync the geometry. All lights have been synced here.
+// The lights or shaders assigned to geometry, and the fields of a volume, can be replaced while the
+// geometry does not change, in which case Hydra has no reason to sync the geometry.
+// All lights, materials and fields have been synced here.
 void
-HdMoonray_RenderPass::refreshLightAssignments()
+HdMoonray_RenderPass::refreshGeometry()
 {
-    if (!mRenderDelegate.scene().consumeCategoryChanges()) return;
+    const bool assignments = mRenderDelegate.scene().consumeAssignmentChanges();
+    const bool volumeFields = mRenderDelegate.scene().consumeVolumeFieldChanges();
+    if (!assignments && !volumeFields) return;
 
     HdRenderIndex* index = GetRenderIndex();
     for (const SdfPath& id : index->GetRprimSubtree(SdfPath::AbsoluteRootPath())) {
         // the index only provides const access, but the delegate owns these prims
         HdRprim* rprim = const_cast<HdRprim*>(index->GetRprim(id));
-        if (auto* geometry = dynamic_cast<HdMoonray_GeometryBase*>(rprim)) {
-            geometry->refreshLightAssignments(index->GetSceneDelegateForRprim(id), mRenderDelegate);
+        HdSceneDelegate* sceneDelegate = index->GetSceneDelegateForRprim(id);
+        if (volumeFields) {
+            if (auto* volume = dynamic_cast<HdMoonray_Volume*>(rprim)) {
+                volume->refreshFields(sceneDelegate, mRenderDelegate);
+            }
+        }
+        if (assignments) {
+            if (auto* geometry = dynamic_cast<HdMoonray_GeometryBase*>(rprim)) {
+                geometry->refreshAssignments(sceneDelegate, mRenderDelegate);
+            }
         }
     }
 }
@@ -308,7 +320,7 @@ HdMoonray_RenderPass::_Execute(const HdRenderPassStateSharedPtr& renderPassState
 {
     HdSceneIndexBaseRefPtr sceneIndex = GetRenderIndex()->GetTerminalSceneIndex();
 
-    refreshLightAssignments();
+    refreshGeometry();
 
     // Determine if we should use a render settings prim or legacy render settings.
     HdMoonray_RenderSettings* rsprim = nullptr;

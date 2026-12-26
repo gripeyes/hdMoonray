@@ -42,10 +42,18 @@ HdMoonray_Material::Sync(HdSceneDelegate *sceneDelegate,
 
     if (*dirtyBits & AllDirty) {
         mSurfaceDirty = mDisplacementDirty = mVolumeShaderDirty = true;
-        // update any material that has been created
-        if (mMoonrayMaterial.isValid()) getSurface(renderDelegate, sceneDelegate);
-        if (mMoonrayDisplacement.isValid()) getDisplacement(renderDelegate, sceneDelegate);
-        if (mMoonrayVolumeShader.isValid()) getVolumeShader(renderDelegate, sceneDelegate);
+        // Update a material that is in use. The geometry is not synced when a terminal
+        // is added, removed or replaced, so it has to be told to pick up the new object
+        if (mAssigned) {
+            const MoonrayObject surface = mMoonrayMaterial;
+            const MoonrayObject displacement = mMoonrayDisplacement;
+            const MoonrayObject volumeShader = mMoonrayVolumeShader;
+            if (getSurface(renderDelegate, sceneDelegate) != surface ||
+                getDisplacement(renderDelegate, sceneDelegate) != displacement ||
+                getVolumeShader(renderDelegate, sceneDelegate) != volumeShader) {
+                renderDelegate.scene().setAssignmentsChanged();
+            }
+        }
     }
     *dirtyBits &= ~AllDirty;
     hdmLogSyncEnd(id);
@@ -53,15 +61,11 @@ HdMoonray_Material::Sync(HdSceneDelegate *sceneDelegate,
 
 MoonrayObject
 HdMoonray_Material::getSurface(HdMoonray_RenderDelegate& renderDelegate,
-                               HdSceneDelegate *sceneDelegate,
-                               bool canReturnNull)
+                               HdSceneDelegate *sceneDelegate)
 {
     if (mSurfaceDirty || renderDelegate.options().getDecodeNormalsChanged()) {
         std::lock_guard<std::mutex> lock(mCreateMutex);
         mMoonrayMaterial = getTerminal(GetId(), HdMaterialTerminalTokens->surface, renderDelegate, sceneDelegate);
-        if (mMoonrayMaterial.isNull() && !canReturnNull) {
-            mMoonrayMaterial = renderDelegate.scene().errorMaterial();
-        }
         mSurfaceDirty = false;
     }
     return mMoonrayMaterial;
@@ -118,9 +122,11 @@ HdMoonray_Material::assign(MoonrayAssignment& assignment,
             return;
         }
 
-        assignment.material = mtlPrim->getSurface(renderDelegate, sceneDelegate, forVolume);
+        assignment.material = mtlPrim->getSurface(renderDelegate, sceneDelegate);
+        if (assignment.material.isNull() && !forVolume) assignment.material = renderDelegate.scene().errorMaterial();
         assignment.displacement = mtlPrim->getDisplacement(renderDelegate, sceneDelegate);
         assignment.volumeShader = mtlPrim->getVolumeShader(renderDelegate, sceneDelegate);
+        mtlPrim->mAssigned = true;
     }
     // fill in defaults for any missing terminals
     if (assignment.material.isNull() && !forVolume) assignment.material = renderDelegate.scene().defaultMaterial();

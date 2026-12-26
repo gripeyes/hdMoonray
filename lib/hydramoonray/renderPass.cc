@@ -310,6 +310,12 @@ HdMoonray_RenderPass::refreshLightAssignments()
     }
 }
 
+bool
+useRenderPassState(bool hasActiveRenderSettings, bool isHoudini, bool hasAovBindings)
+{
+    return !hasActiveRenderSettings || isHoudini || hasAovBindings;
+}
+
 void
 HdMoonray_RenderPass::_Execute(const HdRenderPassStateSharedPtr& renderPassState,
                                const TfTokenVector& renderTags)
@@ -334,7 +340,19 @@ HdMoonray_RenderPass::_Execute(const HdRenderPassStateSharedPtr& renderPassState
     // An active RenderSettings prim also exists in the Solaris viewport. It
     // must not switch IPR to the one-shot, disk-product batch path: Houdini
     // communicates the active prim's viewport settings through SetRenderSetting.
-    if (!rsprim || mRenderDelegate.options().isHoudini()) {
+    // Batch clients still need the active prim's MoonRay settings when they
+    // request buffer output, notably deep IDs for Cryptomatte.
+    const bool isHoudini = mRenderDelegate.options().isHoudini();
+    const bool hasAovBindings = !renderPassState->GetAovBindings().empty();
+    if (rsprim && !isHoudini && hasAovBindings) {
+        mRenderDelegate.setRenderSettings(rsprim->GetNamespacedSettings());
+        mRenderDelegate.applySettings();
+    }
+
+    // A client with AOV bindings (including husk) owns the output buffers.
+    // Rendering the product directly to disk leaves those buffers unfilled,
+    // and the client then saves an all-zero image over MoonRay's output.
+    if (useRenderPassState(rsprim != nullptr, isHoudini, hasAovBindings)) {
         mProductRenderComplete = false;
         execFromRenderPassState(renderPassState, renderTags, sceneIndex);
         return;

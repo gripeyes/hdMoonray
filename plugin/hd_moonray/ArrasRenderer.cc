@@ -61,6 +61,7 @@ ArrasRenderer::disconnect()
 
     // A process paused with SIGSTOP cannot exit until it is resumed.
     if (mPaused) mSDK->resume();
+    mPaused = false;
 
     // Joins the message thread, which may be waiting for mMutex in messageHandler().
     // The caller must not hold it.
@@ -76,6 +77,7 @@ ArrasRenderer::applySettings(const RenderSettings& settings)
         // endUpdate() does nothing without this, leaving the change until the next scene edit
         mUpdateActive = true;
     }
+    std::lock_guard<std::mutex> guard(mMutex);
     if (mCurrentDenoiseMode != mSettings.getDenoiseMode()) {
         mCurrentDenoiseMode = mSettings.getDenoiseMode();
         if (mFbReceiver) {
@@ -127,14 +129,22 @@ ArrasRenderer::connect(bool resetFailureCount)
     if (resetFailureCount) {
         mFailedConnects = 0;
     } else if (mFailedConnects > mSettings.getMaxConnectRetries()) {
-        fail("Could not connect to Arras");
-        mUpdateActive = false; // stop retrying until the next scene change
+        // Stop retrying until "Restart Arras" is used. The status still shows the last error.
+        Logger::error("Giving up connecting to Arras after ", mFailedConnects, " attempts");
+        mFailed = true;
+        mUpdateActive = false;
         return false;
     }
 
+    // Count every attempt until endUpdate() has sent a scene, so that a renderer which
+    // starts but exits immediately is not launched over and over.
+    const std::string retry = mFailedConnects > 0 ?
+        " (retry " + std::to_string(mFailedConnects) + ")" : "";
+    mFailedConnects++;
+
     std::string url = mSettings.getUrl(*mSDK);
     if (url.empty()) {
-        mFailedConnects++;
+        fail("No Arras URL available" + retry);
         return false;
     }
 
@@ -146,39 +156,34 @@ ArrasRenderer::connect(bool resetFailureCount)
     disconnect();
     resetReceiver();
     mFailed = false;
+    mFirstMessageSent = false;
+
+    // The session can fail before createSession() returns, so be ready for fail() already
+    mConnected = true;
+    mSessionActive = true;
 
     Logger::info("Moonray delegate is connecting to Arras");
     std::string sessionId;
     try {
         sessionId = mSDK->createSession(def, url, opts);
         if (sessionId.empty()) {
-            std::string err("Failed to create an Arras session");
-            if (mFailedConnects > 0) err += " (retry " + std::to_string(mFailedConnects) + ")";
-            Logger::error(err);
-            mFailedConnects++;
+            mSessionActive = false;
+            fail("Failed to create an Arras session" + retry);
             hdmLogArras("endConnectErr");
             return false;
         }
     } catch (const arras4::sdk::SDKException& e) {
-        std::string err("Failed to create an Arras session");
-        if (mFailedConnects > 0) err += " (retry " + std::to_string(mFailedConnects) + ")";
-        err += ": " + std::string(e.what());
-        Logger::error(err);
-        mFailedConnects++;
+        mSessionActive = false;
+        fail("Failed to create an Arras session" + retry + ": " + e.what());
         hdmLogArras("endConnectErr");
         return false;
     }
 
-    mFailedConnects = 0;
-    mPaused = false; // the new session is running
-    mFirstMessageSent = false;
     mUpdateActive = true; // make sure endUpdate() sends a message
-    mConnected = true;
-    mSessionActive = true;
     hdmLogArras("endConnect");
     Logger::info("Moonray delegate created an Arras session with ID ",sessionId);
-    setStatusString("Connected");
-    return true;
+    if (mConnected) setStatusString("Connected");
+    return mConnected;
 }
 
 void
@@ -203,7 +208,13 @@ ArrasRenderer::messageHandler(const arras4::api::Message& msg)
                       " status=", frameMsg->getStatus(),
                       " numBuffers=", frameMsg->mHeader.mNumBuffers);
 
-        mFbReceiver->decodeProgressiveFrame(*frameMsg, true, [&]() {} /*no-op callback*/);
+        try {
+            mFbReceiver->decodeProgressiveFrame(*frameMsg, true, [&]() {} /*no-op callback*/);
+        } catch (const std::exception& e) {
+            // An exception leaving this function would terminate the application
+            fail(std::string("Could not decode a rendered frame: ") + e.what());
+            return;
+        }
 
         // update progress. This may be -1.0 if mFbReceiver has received no images at all.
         // After the first received image, it should remain >= 0.0
@@ -352,6 +363,9 @@ ArrasRenderer::allocate(MoonrayOutput, PixelData& pd, const PixelSize& request)
 bool
 ArrasRenderer::resolve(MoonrayOutput output, PixelData& pd, bool forceUpdate)
 {
+    // connect() replaces mFbReceiver
+    std::lock_guard<std::mutex> guard(mMutex);
+
     // mProgress < 0 indicates that mFbReceiver hasn't received any images yet,
     if (mProgress < 0) return false;
 
@@ -451,6 +465,7 @@ ArrasRenderer::endUpdate()
     // can block, and the message thread must keep receiving meanwhile.
     try {
         mSDK->sendMessage(rdlMsg);
+        mFailedConnects = 0;
     } catch (std::exception& ex) {
         hdmLogArras("sendUpdateFailed");
         fail(std::string("RDL message send failed: ") + ex.what());

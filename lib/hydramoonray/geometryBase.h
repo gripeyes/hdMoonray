@@ -43,9 +43,9 @@ public:
     const pxr::SdfPath& getId() const { return rprim.GetId(); }
     bool isPrimvarUsed(const pxr::TfToken& name) { return mAppliedPrimvars.count(name) > 0; }
 
-    // Refresh derived light assignments without dirtying a native scene index.
-    void refreshLightAssignments(pxr::HdSceneDelegate* sceneDelegate,
-                                 HdMoonray_RenderDelegate& renderDelegate);
+    // Refresh the light and shader assignments without dirtying a native scene index.
+    void refreshAssignments(pxr::HdSceneDelegate* sceneDelegate,
+                            HdMoonray_RenderDelegate& renderDelegate);
 
 protected:
 

@@ -173,6 +173,7 @@ public:
     
     // allow use of MoonrayObject in std::set and std::map
     bool operator<(const MoonrayObject& other) const { return mSceneObject < other.mSceneObject; }
+    bool operator!=(const MoonrayObject& other) const { return mSceneObject != other.mSceneObject; }
 
 protected:
     rdl2::SceneObject* mSceneObject;

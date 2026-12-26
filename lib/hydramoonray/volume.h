@@ -24,6 +24,9 @@ public:
 
     void Finalize(pxr::HdRenderParam* renderParam) override;
 
+    // Update the file and grids when the field prims have changed
+    void refreshFields(pxr::HdSceneDelegate* sceneDelegate, HdMoonray_RenderDelegate& renderDelegate);
+
 protected:
     
     // Hydra overrides
@@ -38,6 +41,8 @@ protected:
     bool supportsUserData() override { return false; }
 
 private:
+    void syncFields(pxr::HdSceneDelegate* sceneDelegate);
+
     HdMoonray_Volume(const HdMoonray_Volume&)             = delete;
     HdMoonray_Volume &operator =(const HdMoonray_Volume&) = delete;
 };

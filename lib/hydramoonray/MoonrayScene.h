@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <set>
@@ -56,8 +57,14 @@ public:
     
     void initialize();
 
-    // Consume membership changes after sprim synchronization, before submission.
-    bool consumeCategoryChanges();
+    // Hydra does not sync the geometry when the lights or shaders assigned to it are replaced.
+    // Consume these changes after sprim synchronization, before submission.
+    void setAssignmentsChanged();
+    bool consumeAssignmentChanges();
+
+    // Likewise for the fields of a volume
+    void setVolumeFieldsChanged() { mVolumeFieldsChanged = true; }
+    bool consumeVolumeFieldChanges() { return mVolumeFieldsChanged.exchange(false); }
 
     // read only access to the scene context
     const scene_rdl2::rdl2::SceneContext& sceneContext() const;
@@ -158,7 +165,8 @@ private:
     std::mutex mCreateMutex;
     std::mutex mLayerMutex;
     std::mutex mCategoriesMutex;
-    bool mCategoriesChanged = false;
+    bool mAssignmentsChanged = false;
+    std::atomic<bool> mVolumeFieldsChanged{false};
     std::mutex mCacheMutex;
 
     std::mutex mSimplifyPathMutex;

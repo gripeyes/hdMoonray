@@ -44,6 +44,23 @@ bool rampInterpolationTokenToInt(const std::string& token, Int* out)
     return true;
 }
 
+// The number of points on the ramp that an interpolation attribute belongs to,
+// or 0 if unknown. Ramp attributes are declared positions first, and attributes
+// are synced in declaration order, so the positions are already up to date.
+size_t rampPointCount(const SceneObject* sceneObj, const Attribute* interpolation)
+{
+    const Attribute* positions = nullptr;
+    const SceneClass& sceneClass = sceneObj->getSceneClass();
+    for (auto it = sceneClass.beginAttributes(); it != sceneClass.endAttributes(); ++it) {
+        if (*it == interpolation) break;
+        if ((*it)->getType() != TYPE_FLOAT_VECTOR) continue;
+        for (auto md = (*it)->beginMetadata(); md != (*it)->endMetadata(); ++md) {
+            if (md->first == "structure_path" && md->second == "positions") positions = *it;
+        }
+    }
+    return positions ? sceneObj->get(AttributeKey<FloatVector>(*positions)).size() : 0;
+}
+
 bool setRampInterpolationVectorFromToken(SceneObject* sceneObj,
                                          const Attribute* attribute,
                                          const std::string& token)
@@ -59,9 +76,11 @@ bool setRampInterpolationVectorFromToken(SceneObject* sceneObj,
         return true;
     }
 
-    IntVector values = attribute->getDefaultValue<IntVector>();
-    if (values.empty()) values.push_back(interpolation);
-    else std::fill(values.begin(), values.end(), interpolation);
+    // Houdini authors one interpolation for the whole ramp, but MoonRay needs one
+    // per point and rejects the shader if the counts differ.
+    size_t count = rampPointCount(sceneObj, attribute);
+    if (count == 0) count = std::max<size_t>(1, attribute->getDefaultValue<IntVector>().size());
+    const IntVector values(count, interpolation);
     sceneObj->set(AttributeKey<IntVector>(*attribute), values);
     return true;
 }

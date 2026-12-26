@@ -7,7 +7,32 @@
         "depthstyle": "linear",
         "defaultpurposes" : [ "render" ],
         "complexitymultiplier" : 1.173,
-        "restartrendersettings" : [ "renderingColorSpace" ]
+        "restartrendersettings" : [
+            "renderingColorSpace",
+            "enableMotionBlur",
+            "moonray:enableMotionBlur",
+            "decodeNormals",
+            "moonray:decodeNormals",
+            "disableLighting",
+            "moonray:disableLighting",
+            "doubleSided",
+            "moonray:doubleSided",
+            "forcePolygon",
+            "moonray:forcePolygon",
+            "maxMeshResolution",
+            "moonray:maxMeshResolution",
+            "pruneWillow",
+            "moonray:pruneWillow",
+            "pruneFurDeform",
+            "moonray:pruneFurDeform",
+            "pruneCurveDeform",
+            "moonray:pruneCurveDeform",
+            "pruneWrapDeform",
+            "moonray:pruneWrapDeform",
+            "pruneVolume",
+            "moonray:pruneVolume"
+        ],
+        "restartcamerasettings" : [ "shutter:open", "shutter:close" ]
     },
     "HdMoonrayRendererDebugPlugin" : {
         "valid" : true,
@@ -17,6 +42,31 @@
         "depthstyle": "linear",
         "defaultpurposes" : [ "render" ],
         "complexitymultiplier" : 1.173,
-        "restartrendersettings" : [ "renderingColorSpace" ]
+        "restartrendersettings" : [
+            "renderingColorSpace",
+            "enableMotionBlur",
+            "moonray:enableMotionBlur",
+            "decodeNormals",
+            "moonray:decodeNormals",
+            "disableLighting",
+            "moonray:disableLighting",
+            "doubleSided",
+            "moonray:doubleSided",
+            "forcePolygon",
+            "moonray:forcePolygon",
+            "maxMeshResolution",
+            "moonray:maxMeshResolution",
+            "pruneWillow",
+            "moonray:pruneWillow",
+            "pruneFurDeform",
+            "moonray:pruneFurDeform",
+            "pruneCurveDeform",
+            "moonray:pruneCurveDeform",
+            "pruneWrapDeform",
+            "moonray:pruneWrapDeform",
+            "pruneVolume",
+            "moonray:pruneVolume"
+        ],
+        "restartcamerasettings" : [ "shutter:open", "shutter:close" ]
     }
 }

@@ -38,9 +38,11 @@ public:
                               size_t level,
                               size_t childCount = 1);
 
+    // Creates or updates the copies of a light. The light owns them.
     void makeInstanceLights(const pxr::SdfPath& prototypeId,
                             MoonrayObject prototype,
-                            size_t level, size_t childCount = 1);
+                            bool on,
+                            std::vector<MoonrayObject>& instances);
 
     void Sync(pxr::HdSceneDelegate *sceneDelegate,
               pxr::HdRenderParam   *renderParam,
@@ -55,8 +57,6 @@ private:
 
     // map from prototype object to the instancer created for it
     std::map<MoonrayObject, MoonrayObject> mInstancers;
-    using LightInstances = std::vector<MoonrayObject>;
-    std::map<MoonrayObject, LightInstances> mLightInstances;
     std::mutex mMapMutex;
 };
 

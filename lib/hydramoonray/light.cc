@@ -235,6 +235,17 @@ HdMoonray_Light::setOn(bool value, HdMoonray_RenderDelegate& renderDelegate) {
         mMoonrayLight.set("on", value);
     }
 }
+
+void
+HdMoonray_Light::releaseCategory(CategoryType type, const TfToken& category,
+                                 HdMoonray_RenderDelegate& renderDelegate)
+{
+    renderDelegate.scene().releaseCategory(mMoonrayLight.sceneObject(), type, category);
+    for (const MoonrayObject& instance : mInstances) {
+        if (instance.isValid()) renderDelegate.scene().releaseCategory(instance, type, category);
+    }
+}
+
 void
 HdMoonray_Light::resetLightObject(HdMoonray_RenderDelegate& renderDelegate)
 {
@@ -247,8 +258,14 @@ HdMoonray_Light::resetLightObject(HdMoonray_RenderDelegate& renderDelegate)
     // createSceneObject() reuse or class-suffix replacement objects as needed.
     UpdateGuard guard(renderDelegate, mMoonrayLight);
     setOn(false, renderDelegate);
-    renderDelegate.scene().releaseCategory(mMoonrayLight.sceneObject(), LightCategory, mLightLinkCategory);
-    renderDelegate.scene().releaseCategory(mMoonrayLight.sceneObject(), ShadowCategory, mShadowLinkCategory);
+    releaseCategory(LightCategory, mLightLinkCategory, renderDelegate);
+    releaseCategory(ShadowCategory, mShadowLinkCategory, renderDelegate);
+    for (MoonrayObject& instance : mInstances) {
+        if (instance.isNull()) continue;
+        UpdateGuard instanceGuard(renderDelegate, instance);
+        instance.set("on", false);
+    }
+    mInstances.clear();
     mMoonrayLight = MoonrayObject();
     mLightLinkCategory = pxr::TfToken();
     mShadowLinkCategory = pxr::TfToken();
@@ -533,7 +550,7 @@ HdMoonray_Light::Sync(HdSceneDelegate *sceneDelegate,
         // to look up mLight as the rdl2 scene object corresponding to this category id
         if (initialize || t != mLightLinkCategory) {
             if (!initialize) {
-                renderDelegate.scene().releaseCategory(mMoonrayLight.sceneObject(), LightCategory, mLightLinkCategory);
+                releaseCategory(LightCategory, mLightLinkCategory, renderDelegate);
             }
             renderDelegate.scene().setCategory(mMoonrayLight.sceneObject(), LightCategory, t);
             mLightLinkCategory = t;
@@ -547,7 +564,7 @@ HdMoonray_Light::Sync(HdSceneDelegate *sceneDelegate,
         }
         if (initialize || t != mShadowLinkCategory) {
             if (!initialize) {
-                renderDelegate.scene().releaseCategory(mMoonrayLight.sceneObject(), ShadowCategory, mShadowLinkCategory);
+                releaseCategory(ShadowCategory, mShadowLinkCategory, renderDelegate);
             }
             renderDelegate.scene().setCategory(mMoonrayLight.sceneObject(), ShadowCategory, t);
             mShadowLinkCategory = t;
@@ -562,15 +579,14 @@ HdMoonray_Light::Sync(HdSceneDelegate *sceneDelegate,
         }
     }
 
-    if (HdChangeTracker::IsInstancerDirty(*dirtyBits, id) ||
-        HdChangeTracker::IsInstanceIndexDirty(*dirtyBits, id) ||
-        HdChangeTracker::IsTransformDirty(*dirtyBits, id)) {
-        _UpdateInstancer(sceneDelegate, dirtyBits);
-        const SdfPath& instancerId = GetInstancerId();
+    // The instances are copies of this light, so any change has to reach them
+    _UpdateInstancer(sceneDelegate, dirtyBits);
+    if (!GetInstancerId().IsEmpty()) {
         HdMoonray_Instancer* instancer = static_cast<HdMoonray_Instancer*>(
-            sceneDelegate->GetRenderIndex().GetInstancer(instancerId));
+            sceneDelegate->GetRenderIndex().GetInstancer(GetInstancerId()));
         if (instancer) {
-            instancer->makeInstanceLights(id, mMoonrayLight.sceneObject(), 0);
+            instancer->makeInstanceLights(id, mMoonrayLight.sceneObject(), mOn, mInstances);
+            mMoonrayLight.set("on", false); // only the instances give light
         }
     }
 

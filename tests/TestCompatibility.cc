@@ -106,6 +106,39 @@ void testValueConversions()
     }
 }
 
+void testRampPointCount()
+{
+    SceneContext context;
+    context.setProxyModeEnabled(true);
+
+    // Every point needs an interpolation, whatever the default count is
+    SceneObject* ramp = context.createSceneObject("RampMap", "/test/ramp");
+    const Attribute* positions = ramp->getSceneClass().getAttribute("positions");
+    const Attribute* interpolations = ramp->getSceneClass().getAttribute("interpolations");
+    for (size_t count : { 2, 7 }) {
+        ramp->beginUpdate();
+        ValueConverter::setAttribute(ramp, positions, VtValue(VtFloatArray(count, 0.5f)));
+        ValueConverter::setAttribute(ramp, interpolations, VtValue(TfToken("linear")));
+        ramp->endUpdate();
+        require(ramp->get(AttributeKey<IntVector>(*interpolations)) == IntVector(count, 1),
+                "ramp interpolation count does not match its points");
+    }
+
+    // A class with several ramps must use the matching one
+    SceneObject* toon = context.createSceneObject("HairToonMaterial", "/test/toon");
+    const SceneClass& toonClass = toon->getSceneClass();
+    const Attribute* second = toonClass.getAttribute("specular_2_interpolations");
+    toon->beginUpdate();
+    ValueConverter::setAttribute(toon, toonClass.getAttribute("specular_1_positions"),
+                                 VtValue(VtFloatArray(3, 0.5f)));
+    ValueConverter::setAttribute(toon, toonClass.getAttribute("specular_2_positions"),
+                                 VtValue(VtFloatArray(5, 0.5f)));
+    ValueConverter::setAttribute(toon, second, VtValue(TfToken("linear")));
+    toon->endUpdate();
+    require(toon->get(AttributeKey<IntVector>(*second)).size() == 5,
+            "ramp interpolation used the points of another ramp");
+}
+
 } // namespace
 
 int main()
@@ -115,6 +148,7 @@ int main()
         testMeshResolution();
         testReservedAttributeMaps();
         testValueConversions();
+        testRampPointCount();
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

@@ -120,6 +120,17 @@ HdMoonray_Light::rdlClassName(const SdfPath& id,
     const std::string& luxRdlClass(defaultRdlClassName(mType));
     mRectToSpotlight = false;
 
+    // A shaped disk can remain an area emitter. Preserve the existing
+    // implicit SpotLight choice unless the user enables area shaping.
+    bool keepDisk = false;
+    if (mType == HdPrimTypeTokens->diskLight) {
+        VtValue enabled = sceneDelegate->GetLightParamValue(id, TfToken("moonray:use_shaping"));
+        if (enabled.IsEmpty()) {
+            enabled = sceneDelegate->GetLightParamValue(id, TfToken("inputs:moonray:use_shaping"));
+        }
+        keepDisk = enabled.IsHolding<bool>() && enabled.UncheckedGet<bool>();
+    }
+
     VtValue v = sceneDelegate->GetLightParamValue(id, HdMoonrayTokens->moonray_class);
     if (v.IsHolding<TfToken>()) {
         // moonray:class is specified
@@ -130,7 +141,7 @@ HdMoonray_Light::rdlClassName(const SdfPath& id,
         if (!isMoonRayLightClass(rdlClassName, renderDelegate)) {
             // if the specified class is invalid, fall back to the default class for the Lux type, with a warning
             if (!luxRdlClass.empty()) {
-                const bool shapedSpot = isUsdShapedLight(id, sceneDelegate) &&
+                const bool shapedSpot = !keepDisk && isUsdShapedLight(id, sceneDelegate) &&
                                         canUseMoonRaySpotLightForType(mType);
                 const std::string& fallbackClass = shapedSpot ? spotLight : luxRdlClass;
                 Logger::warn(id, ".moonray:class: invalid MoonRay light class '", rdlClassName,
@@ -160,7 +171,7 @@ HdMoonray_Light::rdlClassName(const SdfPath& id,
     
     // no moonray:class specified, use the default class for the Lux type
     // Use of the shaping API on a SphereLight or DiskLight causes us to use the RDL SpotLight class
-    if (isUsdShapedLight(id, sceneDelegate)) {
+    if (!keepDisk && isUsdShapedLight(id, sceneDelegate)) {
         if (!canUseMoonRayShapingForType(mType)) {
               Logger::warn(id, ": shaping api may not be compatible with USD light type '", mType.GetString(), "'");
         } else if (canUseMoonRaySpotLightForType(mType)) {
@@ -349,6 +360,21 @@ HdMoonray_Light::syncParams(const SdfPath& id,
             // UsdLux normalizes by the area in scene units. MoonRay would also divide by pi and by the
             // square of the scene scale.
             (*attrIt).set(false);
+            continue;
+        }
+
+        // The native overrides above take precedence. Clear the previous
+        // value when a shaping input is blocked or removed in Solaris.
+        if (attrName == "emission_focus" || attrName == "cone_softness") {
+            const bool focus = attrName == "emission_focus";
+            val = sceneDelegate->GetLightParamValue(id, focus ? HdLightTokens->shapingFocus
+                                                               : HdLightTokens->shapingConeSoftness);
+            if (val.IsHolding<float>()) {
+                const float f = val.UncheckedGet<float>();
+                (*attrIt).set(focus ? std::max(0.0f, f) : std::clamp(f, 0.0f, 1.0f));
+            } else {
+                (*attrIt).setToDefault();
+            }
             continue;
         }
 

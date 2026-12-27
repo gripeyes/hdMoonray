@@ -33,6 +33,7 @@ void testExplicitColorConfigRefresh()
     const std::string changed = original + ".test-refresh";
     setenv("OCIO", changed.c_str(), 1);
     const bool reloadedBySetting = color.setRenderingColorSpace(TfToken());
+    require(!color.refreshConfig(false), "native scene index adopted a partial config change");
     const bool reloadedByRefresh = color.refreshConfig();
     const bool reloadedTwice = color.refreshConfig();
     if (hadEnv) setenv("OCIO", original.c_str(), 1);

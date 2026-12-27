@@ -419,7 +419,7 @@ HdMoonray_RenderDelegate::applySettings()
     // A native scene index owns prim invalidation. An environment-only change
     // must wait for a fresh delegate there, or a reconnect would send previously
     // converted attributes alongside textures using the new configuration.
-    if (mRenderIndex && mRenderIndex->GetEmulationSceneIndex() && mColorManagement.refreshConfig()) {
+    if (mColorManagement.refreshConfig(!mRenderIndex || mRenderIndex->GetEmulationSceneIndex())) {
         colorConfigChanged();
     }
     unsigned v = GetRenderSettingsVersion();

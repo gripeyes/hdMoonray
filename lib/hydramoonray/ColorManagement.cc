@@ -79,6 +79,7 @@ using scene_rdl2::logging::Logger;
 
 struct ColorManagement::Impl
 {
+    bool warnedDeferredConfig = false;
     Impl()
     {
         const char* ocio = std::getenv("OCIO");
@@ -224,7 +225,7 @@ ColorManagement::ColorManagement() : mImpl(new Impl())
 
 ColorManagement::~ColorManagement() = default;
 
-bool ColorManagement::refreshConfig()
+bool ColorManagement::refreshConfig(bool canRefresh)
 {
     const char* path = std::getenv("OCIO");
     bool changed = mImpl->ocioEnvironment != (path ? path : "");
@@ -233,7 +234,17 @@ bool ColorManagement::refreshConfig()
     } catch (const OCIO::Exception&) {
         changed |= mImpl->loadError.empty();
     }
-    if (!changed) return false;
+    if (!changed) {
+        mImpl->warnedDeferredConfig = false;
+        return false;
+    }
+    if (!canRefresh) {
+        if (!mImpl->warnedDeferredConfig) {
+            Logger::warn("OCIO configuration changed. Restart the render delegate to update textures and material colours together.");
+            mImpl->warnedDeferredConfig = true;
+        }
+        return false;
+    }
 
     const pxr::TfToken requested = mImpl->requestedTarget;
     mImpl.reset(new Impl());

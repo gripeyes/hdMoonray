@@ -35,6 +35,10 @@ PXR_NAMESPACE_OPEN_SCOPE
     (st) \
     (uv) \
     (normal) \
+    (tangents) \
+    (binormals) \
+    (tangentu) \
+    (tangentv) \
     (N) \
     ((moonray_curves_subtype,"moonray:curves_subtype")) \
     ((moonray_tessellation_rate,"moonray:tessellation_rate")) \

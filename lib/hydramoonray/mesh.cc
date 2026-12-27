@@ -352,10 +352,24 @@ HdMoonray_Mesh::primvarChanged(HdSceneDelegate *sceneDelegate, HdMoonray_RenderD
                 mGeometry.set(rdlAttrUvList, value.UncheckedGet<VtVec2fArray>());
             }
         }
+    } else if (name == HdMoonrayTokens->tangents && value.IsHolding<VtVec4fArray>()) {
+        // The fourth component is the side of the bitangent, which the texture coordinates give
+        VtVec3fArray out;
+        for (const GfVec4f& v : value.UncheckedGet<VtVec4fArray>()) out.emplace_back(v[0], v[1], v[2]);
+        HdMoonray_GeometryBase::primvarChanged(sceneDelegate, renderDelegate,
+                                      name, VtValue(out), interp, role);
     } else {
         // allow HdMoonray_GeometryBase to handle all other cases
         HdMoonray_GeometryBase::primvarChanged(sceneDelegate, renderDelegate,
                                       name, value, interp, role);
+
+        // Houdini calls the tangents and binormals of UsdPreviewSurface tangentu and tangentv
+        const TfToken tangent = name == HdMoonrayTokens->tangentu ? HdMoonrayTokens->tangents :
+                                name == HdMoonrayTokens->tangentv ? HdMoonrayTokens->binormals : TfToken();
+        if (!tangent.IsEmpty() && GetPrimvar(sceneDelegate, tangent).IsEmpty()) {
+            HdMoonray_GeometryBase::primvarChanged(sceneDelegate, renderDelegate,
+                                          tangent, value, interp, role);
+        }
     }
 }
 void

@@ -18,6 +18,11 @@ public:
         Duration prepTimeout{120000};
         Duration renderTimeout{90000};
         Duration initialBackoff{250};
+        // A worker that made no progress is watched for this long, and kept
+        // while it uses the CPU. Long preparation is not a hang.
+        Duration probeTime{5000};
+        // Even a busy worker is given up after this long without progress.
+        Duration busyLimit{600000};
     };
 
     void reset(Config config)
@@ -66,6 +71,24 @@ public:
         arm(now);
     }
 
+    // The watchdog expired. Returns true if the worker should be kept for now.
+    // cpuSeconds is the CPU time it has used so far, if that is known.
+    bool keepWaiting(Clock::time_point now, std::optional<double> cpuSeconds)
+    {
+        if (!cpuSeconds) return false;
+        if (!mProbe) {
+            mProbe = cpuSeconds;
+            mWatchdog = now + mConfig.probeTime;
+            return true;
+        }
+        const double used = *cpuSeconds - *mProbe;
+        mProbe.reset();
+        const double elapsed = std::chrono::duration<double>(mConfig.probeTime).count();
+        if (used <= 0.05 * elapsed || now - mLastProgress >= mConfig.busyLimit) return false;
+        mWatchdog = now + timeout();
+        return true;
+    }
+
     bool failed(Clock::time_point now)
     {
         complete();
@@ -90,15 +113,17 @@ public:
 private:
     enum class Stage { Idle, Preparation, Rendering };
 
+    Duration timeout() const
+    {
+        return mStage == Stage::Preparation ? mConfig.prepTimeout : mConfig.renderTimeout;
+    }
+
     void arm(Clock::time_point now)
     {
-        if (mPaused || mStage == Stage::Idle) {
-            mWatchdog.reset();
-        } else {
-            const auto timeout = mStage == Stage::Preparation ? mConfig.prepTimeout : mConfig.renderTimeout;
-            if (timeout == Duration::zero()) mWatchdog.reset();
-            else mWatchdog = now + timeout;
-        }
+        mProbe.reset();
+        mLastProgress = now;
+        if (mPaused || mStage == Stage::Idle || timeout() == Duration::zero()) mWatchdog.reset();
+        else mWatchdog = now + timeout();
     }
 
     Config mConfig;
@@ -107,6 +132,8 @@ private:
     unsigned mAttempts = 0;
     float mPrep = -1.0f;
     float mSamples = -1.0f;
+    std::optional<double> mProbe;
+    Clock::time_point mLastProgress{};
     std::optional<Clock::time_point> mWatchdog;
     std::optional<Clock::time_point> mRetry;
 };

@@ -34,7 +34,6 @@ TF_DEFINE_PRIVATE_TOKENS(Tokens,
     (executionMode)
     (generateOnly)
     (maxMeshResolution)
-    (stageMetersPerUnit)
 );
 
 }
@@ -109,19 +108,19 @@ void RenderSettings::apply()
     {
         UpdateGuard guard(sv);
         const SceneClass& sceneClass = sv.getSceneClass();
-        const VtValue stageMetersPerUnit =
-            mDelegate.GetRenderSetting(Tokens->stageMetersPerUnit);
         for (auto it = sceneClass.beginAttributes(); it != sceneClass.endAttributes(); ++it) {
 
             const std::string& attrName = (*it)->getName();
             if (sDontWrite.count(attrName)) continue;
 
-            VtValue val = mDelegate.GetRenderSetting(TfToken("sceneVariable:" + attrName));
-            if (val.IsEmpty()) {
-                val = mDelegate.GetRenderSetting(TfToken("sceneVariable_" + attrName));
-            }
-            if (val.IsEmpty() && attrName == "scene_scale") {
-                val = stageMetersPerUnit;
+            VtValue val;
+            if (attrName == "scene_scale") {
+                val = mDelegate.sceneScaleSetting();
+            } else {
+                val = mDelegate.GetRenderSetting(TfToken("sceneVariable:" + attrName));
+                if (val.IsEmpty()) {
+                    val = mDelegate.GetRenderSetting(TfToken("sceneVariable_" + attrName));
+                }
             }
             if (not val.IsEmpty()) {
                 ValueConverter::setAttribute(&sv, *it, val);

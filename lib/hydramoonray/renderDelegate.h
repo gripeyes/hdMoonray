@@ -87,6 +87,8 @@ public:
     void showAllRenderSettings();
     void resetSettingsToDefaults();
     void setRenderSettings(pxr::VtDictionary const& namespacedSettings);
+    bool setBufferedRenderSettings(const pxr::VtDictionary* namespacedSettings);
+    pxr::VtValue sceneScaleSetting() const;
 
     // Fix for Pixar bug https://github.com/PixarAnimationStudios/USD/issues/801
     bool setRenderTags(pxr::HdRenderIndex* index, const pxr::TfTokenVector&);
@@ -118,6 +120,7 @@ private:
     Options mOptions;
    
     RenderSettings mRenderSettings;
+    pxr::HdRenderSettingsMap mBufferedSceneScaleSettings;
     unsigned mPreviousRenderSettings = 0;
     pxr::HdRenderSettingDescriptorList mRenderSettingDescriptors;
 

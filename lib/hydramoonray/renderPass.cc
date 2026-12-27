@@ -396,8 +396,9 @@ HdMoonray_RenderPass::_Execute(const HdRenderPassStateSharedPtr& renderPassState
     // request buffer output, notably deep IDs for Cryptomatte.
     const bool isHoudini = mRenderDelegate.options().isHoudini();
     const bool hasAovBindings = !renderPassState->GetAovBindings().empty();
-    if (rsprim && !isHoudini && hasAovBindings) {
-        mRenderDelegate.setRenderSettings(rsprim->GetNamespacedSettings());
+    const VtDictionary* bufferedSettings = rsprim && !isHoudini && hasAovBindings
+        ? &rsprim->GetNamespacedSettings() : nullptr;
+    if (mRenderDelegate.setBufferedRenderSettings(bufferedSettings)) {
         mRenderDelegate.applySettings();
     }
 

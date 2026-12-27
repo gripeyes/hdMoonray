@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <hydramoonray/ColorManagement.h>
+#include <hydramoonray/NullRenderer.h>
 #include <hydramoonray/ValueConverter.h>
 #include <hydramoonray/mesh.h>
+#include <hydramoonray/renderDelegate.h>
 #include <hydramoonray/renderPass.h>
 #include <hydramoonray/shader_utils.h>
 
@@ -62,6 +64,53 @@ void testMeshResolution()
             "polygon display refinement changed displacement resolution");
     require(meshResolutionForDisplayStyle(false, 8) == 256.0f,
             "subdivision display refinement lost its existing resolution");
+}
+
+void testBufferedSceneScale()
+{
+    const TfToken stageScale("stageMetersPerUnit");
+    const TfToken scaleOverride("moonray:sceneVariable:scene_scale");
+    const std::string alias("moonray:sceneVariable_scene_scale");
+    HdMoonray_RenderDelegate delegate(new NullRenderer,
+                                      {{stageScale, VtValue(1.0)}});
+    const auto checkScale = [&](float expected, const char* message) {
+        delegate.applySettings();
+        const auto& vars = delegate.sceneContext().getSceneVariables();
+        require(vars.get(SceneVariables::sSceneScaleKey) == expected, message);
+    };
+
+    checkScale(1.0f, "metre stage units did not reach RDL");
+    VtDictionary settings;
+    settings[scaleOverride.GetString()] = VtValue(0.5f);
+    require(delegate.setBufferedRenderSettings(&settings), "buffered override did not invalidate settings");
+    checkScale(0.5f, "active prim did not override stage units");
+    require(!delegate.setBufferedRenderSettings(&settings), "unchanged override invalidated settings");
+    settings[scaleOverride.GetString()] = VtValue(0.25f);
+    delegate.setBufferedRenderSettings(&settings);
+    checkScale(0.25f, "edited prim scale did not reach RDL");
+
+    delegate.SetRenderSetting(stageScale, VtValue(0.01));
+    settings[scaleOverride.GetString()] = VtValue();
+    delegate.setBufferedRenderSettings(&settings);
+    checkScale(0.01f, "blocked prim scale did not reveal current stage units");
+
+    delegate.SetRenderSetting(TfToken(alias), VtValue(0.75f));
+    settings[alias] = VtValue(0.125f);
+    delegate.setBufferedRenderSettings(&settings);
+    checkScale(0.125f, "buffered alias did not take precedence over the client alias");
+    settings.clear();
+    delegate.setBufferedRenderSettings(&settings);
+    checkScale(0.75f, "cleared prim scale did not reveal the client override");
+    settings[scaleOverride.GetString()] = VtValue(0.5f);
+    delegate.setBufferedRenderSettings(&settings);
+    checkScale(0.5f, "restored prim scale did not reach RDL");
+    delegate.setBufferedRenderSettings(nullptr);
+    checkScale(0.75f, "deleting the active prim did not restore the client override");
+    delegate.SetRenderSetting(stageScale, VtValue(1.0));
+    delegate.resetSettingsToDefaults();
+    checkScale(1.0f, "reset did not retain the stage units");
+    delegate.SetRenderSetting(stageScale, VtValue());
+    checkScale(0.01f, "removed stage units did not restore the RDL default");
 }
 
 void testReservedAttributeMaps()
@@ -168,6 +217,7 @@ int main()
     try {
         testExplicitColorConfigRefresh();
         testRenderRoute();
+        testBufferedSceneScale();
         testMeshResolution();
         testReservedAttributeMaps();
         testValueConversions();

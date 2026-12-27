@@ -115,6 +115,12 @@ MoonrayScene::createRenderOutput(const std::string& name)
 {
     try {
         rdl2::RenderOutput* ro = acquireSceneContext().createSceneObject("RenderOutput", name)->asA<rdl2::RenderOutput>();
+        // SceneContext can return an inactive output from an earlier binding.
+        // Clear its previous parameters before the new binding is authored.
+        if (ro && !ro->getActive()) {
+            rdl2::SceneObject::UpdateGuard guard(ro);
+            ro->resetAllToDefault();
+        }
         return MoonrayOutput(ro);
     } catch (const std::exception& e) {
         Logger::error(name, ": ", e.what());

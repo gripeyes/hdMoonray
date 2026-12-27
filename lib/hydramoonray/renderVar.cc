@@ -106,7 +106,7 @@ HdMoonray_RenderVar::getAovDescriptor(TfToken const& aovName)
 // and we may be required to deduce the sourceName, sourceType and dataType from the aovName.
 void
 HdMoonray_RenderVar::setAov(const HdRenderPassAovBinding& aovBinding,
-                            HdMoonray_RenderDelegate* renderDelegate)
+                            HdMoonray_RenderDelegate* renderDelegate, const pxr::SdfPath& bufferId)
 {
     if (mOutput.isValid()) {
         // assumes settings don't change after the first call to setAov. 
@@ -163,7 +163,7 @@ HdMoonray_RenderVar::setAov(const HdRenderPassAovBinding& aovBinding,
     const std::string fileName = "/tmp/scene.exr";
 
     // build the RenderOutput and any extra outputs for this AOV
-    buildOutputs(sourceName, sourceType, targetFormat, aovSettings, fileName, renderDelegate);
+    buildOutputs(sourceName, sourceType, targetFormat, aovSettings, fileName, renderDelegate, "/_outputs/buffers" + bufferId.GetString() + "/");
 }
 
 // Set up the RenderOutput from RenderProduct and RenderVar prims.
@@ -189,7 +189,7 @@ HdMoonray_RenderVar::buildOutputs(const TfToken& sourceName,
                                   HdFormat targetFormat,
                                   const VtDictionary& aovSettings,
                                   const std::string& fileName,
-                                  HdMoonray_RenderDelegate* renderDelegate)
+                                  HdMoonray_RenderDelegate* renderDelegate, const std::string& prefix)
 {
     if (sourceName == HdAovTokens->color) {
         mOutput = MoonrayOutput::beautyOutput();
@@ -197,7 +197,7 @@ HdMoonray_RenderVar::buildOutputs(const TfToken& sourceName,
     }
 
     // create a RenderOutput for this AOV
-    const std::string outputName = "/_outputs/" + sourceName.GetString();
+    const std::string outputName = prefix + sourceName.GetString();
     mOutput = renderDelegate->scene().createRenderOutput(outputName);
     if (mOutput.isNull()) return;
 
@@ -226,7 +226,7 @@ HdMoonray_RenderVar::buildOutputs(const TfToken& sourceName,
             // these will be added to form a single output buffer in the resolve stage
             for (size_t i = 0; i < INSTANCE_NESTING; ++i) {
                 char letter = 'A'+i;
-                const std::string outputName = "/_outputs/" + sourceName.GetString() + letter;
+                const std::string outputName = prefix + sourceName.GetString() + letter;
                 MoonrayOutput extra = renderDelegate->scene().createRenderOutput(outputName);
                 if (extra.isValid()) {
                     extra.setAsPrimvar(sourceName.GetString() + letter, HdFormatInt32);
@@ -238,10 +238,12 @@ HdMoonray_RenderVar::buildOutputs(const TfToken& sourceName,
             // cryptomatte requires a primvar output as well as the main cryptomatte output
             std::string deepIdName = renderDelegate->options().getDeepIdAttrName();
             if (deepIdName.empty()) deepIdName = "cryptoId";
-            MoonrayOutput dummyOutput = renderDelegate->scene().createRenderOutput("/_outputs/cryptomatte_primvar");
-            dummyOutput.setAsPrimvar(deepIdName, HdFormatFloat32);
+            MoonrayOutput dummyOutput = renderDelegate->scene().createRenderOutput(prefix + "cryptomatte_primvar");
+            if (dummyOutput.isValid()) {
+                dummyOutput.setAsPrimvar(deepIdName, HdFormatFloat32);
+                mExtraOutputs.push_back(dummyOutput);
+            }
 
-            mOutput = renderDelegate->scene().createRenderOutput("/_outputs/cryptomatte");
             mOutput.setAsCryptomatte();
 
         } else if (sourceName == HdAovTokens->depth || sourceName == HdAovTokens->cameraDepth) {

@@ -64,6 +64,8 @@ private:
     HdMoonray_RenderVar mRenderVar;
 
     // true after bind() is called
+    pxr::TfToken mAovName;
+    pxr::HdAovSettingsMap mAovSettings;
     bool mBound = false;
     bool bound() const { return mBound; }
 

@@ -221,7 +221,10 @@ ArrasRenderer::messageHandler(const arras4::api::Message& msg)
                       " numBuffers=", frameMsg->mHeader.mNumBuffers);
 
         try {
-            mFbReceiver->decodeProgressiveFrame(*frameMsg, true, [&]() {} /*no-op callback*/);
+            if (!mFbReceiver->decodeProgressiveFrame(*frameMsg, true, []() {})) {
+                fail("The frame receiver rejected a rendered frame");
+                return;
+            }
         } catch (const std::exception& e) {
             // An exception leaving this function would terminate the application
             fail(std::string("Could not decode a rendered frame: ") + e.what());

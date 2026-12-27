@@ -180,6 +180,8 @@ HdMoonray_GeometryBase::syncPrimvars(HdSceneDelegate *sceneDelegate,
                 sceneDelegate->GetExtComputationPrimvarDescriptors(id, interp);
         for (auto const& pv: compPrimvars) {
             if (primvarFilter(pv.name)) continue;
+            if (!removedPrimvars.count(pv.name) &&
+                !HdChangeTracker::IsPrimvarDirty(*dirtyBits, id, pv.name)) continue;
             mAppliedPrimvars.insert(pv.name);
             removedPrimvars.erase(pv.name);
             if (HdChangeTracker::IsPrimvarDirty(*dirtyBits, id, pv.name)) {
@@ -193,6 +195,11 @@ HdMoonray_GeometryBase::syncPrimvars(HdSceneDelegate *sceneDelegate,
             HdExtComputationUtils::GetComputedPrimvarValues(dirtyCompPrimvars, sceneDelegate);
         for (auto const& compPrimvar : dirtyCompPrimvars) {
             auto const computedValue = valueStore.find(compPrimvar.name);
+            if (computedValue == valueStore.end() || computedValue->second.IsEmpty()) {
+                mAppliedPrimvars.erase(compPrimvar.name);
+                removedPrimvars.insert(compPrimvar.name);
+                continue;
+            }
             primvarChanged(sceneDelegate,
                            renderDelegate,
                            compPrimvar.name,
@@ -207,15 +214,20 @@ HdMoonray_GeometryBase::syncPrimvars(HdSceneDelegate *sceneDelegate,
         HdInterpolation interp = static_cast<HdInterpolation>(i);
         for (HdPrimvarDescriptor const& pv : rprim.GetPrimvarDescriptors(sceneDelegate, interp)) {
             if (not isPrimvarUsed(pv.name) && not primvarFilter(pv.name)) {
+                if (HdChangeTracker::IsPrimvarDirty(*dirtyBits, id, pv.name)) {
+                    const VtValue value = rprim.GetPrimvar(sceneDelegate, pv.name);
+                    // A blocked opinion can leave a descriptor without a value.
+                    // Treat it like removal so syncAttributes sees the fallback.
+                    if (value.IsEmpty() && TfStringStartsWith(pv.name.GetString(), "moonray:")) {
+                        removedPrimvars.insert(pv.name);
+                        continue;
+                    }
+                    primvarChanged(sceneDelegate, renderDelegate, pv.name, value, interp, pv.role);
+                } else if (!removedPrimvars.count(pv.name)) {
+                    continue;
+                }
                 mAppliedPrimvars.insert(pv.name);
                 removedPrimvars.erase(pv.name);
-                if (HdChangeTracker::IsPrimvarDirty(*dirtyBits, id, pv.name)) {
-                    primvarChanged(sceneDelegate,
-                                   renderDelegate,
-                                   pv.name, 
-                                   rprim.GetPrimvar(sceneDelegate, pv.name),
-                                   interp, pv.role);
-                }
             }
         }
     }

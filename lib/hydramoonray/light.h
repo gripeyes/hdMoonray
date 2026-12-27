@@ -68,7 +68,8 @@ private:
     std::vector<MoonrayObject> mInstances; // copies of the light, if it is instanced
 
     bool mOn = false;
-    void setOn(bool, HdMoonray_RenderDelegate& renderDelegate);
+    bool mHasActiveLight = false;
+    void setHasActiveLight(bool, HdMoonray_RenderDelegate& renderDelegate);
     void resetLightObject(HdMoonray_RenderDelegate& renderDelegate);
     void releaseCategory(CategoryType type, const pxr::TfToken& category,
                          HdMoonray_RenderDelegate& renderDelegate);

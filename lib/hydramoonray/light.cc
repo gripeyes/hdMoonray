@@ -242,14 +242,13 @@ HdMoonray_Light::syncXform(const SdfPath& id,
 
 // If all the lights are off the renderDelegate has to turn the default dome light on
 void
-HdMoonray_Light::setOn(bool value, HdMoonray_RenderDelegate& renderDelegate) {
-    if (value != mOn) {
-        mOn = value;
+HdMoonray_Light::setHasActiveLight(bool value, HdMoonray_RenderDelegate& renderDelegate) {
+    if (value != mHasActiveLight) {
+        mHasActiveLight = value;
         if (value)
             renderDelegate.scene().addLight();
         else
             renderDelegate.scene().removeLight();
-        mMoonrayLight.set("on", value);
     }
 }
 
@@ -274,7 +273,9 @@ HdMoonray_Light::resetLightObject(HdMoonray_RenderDelegate& renderDelegate)
     // updates. Match the geometry lifecycle: make the old object inert and let
     // createSceneObject() reuse or class-suffix replacement objects as needed.
     UpdateGuard guard(renderDelegate, mMoonrayLight);
-    setOn(false, renderDelegate);
+    mOn = false;
+    mMoonrayLight.set("on", false);
+    setHasActiveLight(false, renderDelegate);
     releaseCategory(LightCategory, mLightLinkCategory, renderDelegate);
     releaseCategory(ShadowCategory, mShadowLinkCategory, renderDelegate);
     for (MoonrayObject& instance : mInstances) {
@@ -620,7 +621,7 @@ HdMoonray_Light::Sync(HdSceneDelegate *sceneDelegate,
     }
 
     if ((*dirtyBits) & HdLight::DirtyParams) {
-        setOn(intensity > 0, renderDelegate);
+        mOn = intensity > 0;
         syncParams(id, sceneDelegate, renderDelegate);
         mMoonrayLight.set("intensity", intensity * normalizeScale());
         syncFilterList(id, sceneDelegate, renderDelegate);
@@ -676,8 +677,9 @@ HdMoonray_Light::Sync(HdSceneDelegate *sceneDelegate,
     auto* instancer = GetInstancerId().IsEmpty() ? nullptr :
         static_cast<HdMoonray_Instancer*>(sceneDelegate->GetRenderIndex().GetInstancer(GetInstancerId()));
     if (instancer) {
-        instancer->makeInstanceLights(id, mMoonrayLight.sceneObject(), mOn, mInstances);
+        const bool active = instancer->makeInstanceLights(id, mMoonrayLight.sceneObject(), mOn, mInstances);
         mMoonrayLight.set("on", false);
+        setHasActiveLight(active, renderDelegate);
     } else {
         for (auto& instance : mInstances) {
             if (instance.isNull()) continue;
@@ -688,7 +690,9 @@ HdMoonray_Light::Sync(HdSceneDelegate *sceneDelegate,
         }
         mInstances.clear();
         // A prototype with an unresolved instancer must not illuminate the scene.
-        mMoonrayLight.set("on", GetInstancerId().IsEmpty() && mOn);
+        const bool active = GetInstancerId().IsEmpty() && mOn;
+        mMoonrayLight.set("on", active);
+        setHasActiveLight(active, renderDelegate);
     }
 
     *dirtyBits = DirtyBits::Clean;

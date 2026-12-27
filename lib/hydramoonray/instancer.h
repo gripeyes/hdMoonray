@@ -39,7 +39,7 @@ public:
                               size_t childCount = 1);
 
     // Creates or updates the copies of a light. The light owns them.
-    void makeInstanceLights(const pxr::SdfPath& prototypeId,
+    bool makeInstanceLights(const pxr::SdfPath& prototypeId,
                             MoonrayObject prototype,
                             bool on,
                             std::vector<MoonrayObject>& instances);

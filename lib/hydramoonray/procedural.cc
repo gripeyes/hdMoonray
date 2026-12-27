@@ -120,14 +120,15 @@ HdMoonray_Procedural::Sync(HdSceneDelegate* sceneDelegate,
     HdMoonray_RenderDelegate& renderDelegate(HdMoonray_RenderDelegate::get(renderParam));
     PrimAccess access(GetId(), HdMoonrayTokens->procedural, sceneDelegate, renderDelegate);
     VtValue classNameValue = access.Get(HdMoonrayTokens->_class);
-    if (!classNameValue.IsHolding<TfToken>()) {
+    if (!classNameValue.IsHolding<TfToken>() || classNameValue.UncheckedGet<TfToken>().IsEmpty()) {
+        resetGeometryObject(renderDelegate);
+        *dirtyBits = HdChangeTracker::Clean;
         Logger::error("No procedural:class specified for ", GetId());
         return;
     }
     const std::string& className = classNameValue.UncheckedGet<TfToken>().GetString();
 
-    if (mGeometry.isValid() && 
-        className != mGeometry.className()) {
+    if (mGeometry.isNull() || className != mGeometry.className()) {
         // class has changed, need to clear current object
         resetGeometryObject(renderDelegate);
         // force a re-sync of overything

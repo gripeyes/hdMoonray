@@ -7,6 +7,7 @@
 #include "light.h"
 #include "shader_utils.h"
 
+#include <cstdlib>
 #include <pxr/imaging/hd/material.h>
 #include <pxr/imaging/hd/materialSchema.h>
 #include <pxr/imaging/hd/materialNodeSchema.h>
@@ -141,6 +142,19 @@ getNodeParameterColorSpace(HdSceneDelegate* sceneDelegate,
     return TfToken();
 }
 
+// Keep file rules as the default until the host opts into authored
+// MaterialX colour spaces. Scalar/vector utility nodes always stay raw.
+static bool
+useMaterialXFileColorSpace(const TfToken& identifier)
+{
+    const char* enabled = std::getenv("MOONRAY_MTLX_FILE_COLOR_SPACE");
+    if (!enabled || std::string(enabled) != "1") return false;
+    const auto& id = identifier.GetString();
+    return id == "ND_image_color3" || id == "ND_image_color4" ||
+           id == "ND_tiledimage_color3" || id == "ND_tiledimage_color4" ||
+           id == "ND_hextiledimage_color3" || id == "ND_hextiledimage_color4";
+}
+
 // construct a Moonray shader SceneObject from a HdMaterialNode, and set its parameters
 MoonrayObject
 makeMoonrayShader(
@@ -181,6 +195,14 @@ makeMoonrayShader(
                             getNodeParameterColorSpace(sceneDelegate, materialId,
                                                        node.path, valIt->first));
                     }
+                } else if (attrName == "source_color_space" &&
+                           useMaterialXFileColorSpace(node.identifier)) {
+                    const TfToken file("file");
+                    const TfToken space = node.parameters.count(file)
+                        ? getNodeParameterColorSpace(sceneDelegate, materialId, node.path, file)
+                        : TfToken();
+                    if (space.IsEmpty()) (*attrIt).setToDefault();
+                    else (*attrIt).set(space.GetString());
                 } else {
                     (*attrIt).setToDefault();
                 }

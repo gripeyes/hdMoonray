@@ -8,6 +8,7 @@
 #include "camera.h"
 #include "tokens.h"
 
+#include <pxr/imaging/hd/renderIndex.h>
 #include <pxr/imaging/hd/renderPassState.h>
 #include <pxr/imaging/hd/utils.h>
 
@@ -168,8 +169,13 @@ HdMoonray_RenderPass::execFromRenderPassState(const HdRenderPassStateSharedPtr& 
     // AOV bindings
     const HdRenderPassAovBindingVector& aovBindings = renderPassState->GetAovBindings();
     for (const HdRenderPassAovBinding& aovBinding : aovBindings) {
-        HdMoonray_RenderBuffer* buffer = reinterpret_cast<HdMoonray_RenderBuffer*>(aovBinding.renderBuffer);
-        buffer->bind(aovBinding, camera);      
+        HdBprim* prim = aovBinding.renderBuffer;
+        if (!prim && !aovBinding.renderBufferId.IsEmpty()) {
+            prim = GetRenderIndex()->GetBprim(HdPrimTypeTokens->renderBuffer, aovBinding.renderBufferId);
+        }
+        if (auto* buffer = dynamic_cast<HdMoonray_RenderBuffer*>(prim)) {
+            buffer->bind(aovBinding, camera);
+        }
     }
 
     if (mRenderDelegate.renderer().isUpdateActive()) {      

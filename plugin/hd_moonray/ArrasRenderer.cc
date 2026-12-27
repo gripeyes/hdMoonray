@@ -35,6 +35,10 @@ ArrasRenderer::ArrasRenderer()
     arras4::sdk::SDK::configAthenaLogger();
 
     mSDK.reset(new arras4::sdk::SDK);
+    // Keep scene snapshots and frame credits on the SDK's single outgoing
+    // worker. The receive thread must keep draining frames while a large
+    // snapshot is being written.
+    mSDK->setAsyncSend();
 
     mSDK->setMessageHandler([this](const arras4::api::Message& msg) { messageHandler(msg); });
     mSDK->setExceptionCallback([this](const std::exception& e) { exceptionHandler(e); });
@@ -201,7 +205,7 @@ ArrasRenderer::connect(bool resetFailureCount)
 void
 ArrasRenderer::messageHandler(const arras4::api::Message& msg)
 {
-    std::lock_guard<std::mutex> guard(mMutex);
+    std::unique_lock<std::mutex> guard(mMutex);
 
     // don't try to process messages while destructing
     // (MOONRAY-5403)
@@ -258,7 +262,8 @@ ArrasRenderer::messageHandler(const arras4::api::Message& msg)
 
         updateStatusString(mFbReceiver->getBackendStat(), mFbReceiver->getRenderPrepProgress());
 
-        // acknowledge received frame with a credit message
+        // Queue the acknowledgement after releasing the receiver state lock.
+        guard.unlock();
         mcrt::CreditUpdate::Ptr creditMsg = std::make_shared<mcrt::CreditUpdate>();
         creditMsg->value() = 1;
         try {
@@ -486,8 +491,8 @@ ArrasRenderer::endUpdate()
         mElapsedBase = steadySeconds();
     }
 
-    // Send the render data to the computation. Don't hold mMutex : sending a large scene
-    // can block, and the message thread must keep receiving meanwhile.
+    // Queue the render data in the same outgoing stream as frame credits.
+    // The SDK reports asynchronous transport errors through exceptionHandler.
     try {
         mSDK->sendMessage(rdlMsg);
         mFailedConnects = 0;

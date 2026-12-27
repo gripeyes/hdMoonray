@@ -10,6 +10,7 @@
 #include "camera.h"
 #include "tokens.h"
 
+#include <pxr/imaging/hd/renderIndex.h>
 #include <pxr/imaging/hd/renderPassState.h>
 #include <pxr/imaging/hd/utils.h>
 
@@ -66,11 +67,11 @@ HdMoonray_RenderPass::showRenderPass(const HdRenderPassStateSharedPtr& renderPas
                                      const TfTokenVector& renderTags) const
 {
     std::cout << "Executing RenderPass" << std::endl;
-    std::cout << "  Camera: " << renderPassState->GetCamera()->GetId() << std::endl;
+    std::cout << "  Camera: " << (renderPassState->GetCamera() ? renderPassState->GetCamera()->GetId() : SdfPath()) << std::endl;
     std::cout << "  AOVs: " << std::endl;
     const HdRenderPassAovBindingVector& aovBindings = renderPassState->GetAovBindings();
     for (const HdRenderPassAovBinding& aovBinding : aovBindings) {
-        std::cout << "    " << aovBinding.aovName << " -> " << aovBinding.renderBuffer->GetId() << std::endl;
+        std::cout << "    " << aovBinding.aovName << " -> " << (aovBinding.renderBuffer ? aovBinding.renderBuffer->GetId() : aovBinding.renderBufferId) << std::endl;
         std::cout << "     ";
         for (const auto& entry : aovBinding.aovSettings) {
             std::cout << entry.first << "=" << entry.second << " ";
@@ -178,8 +179,13 @@ HdMoonray_RenderPass::execFromRenderPassState(const HdRenderPassStateSharedPtr& 
     // AOV bindings
     const HdRenderPassAovBindingVector& aovBindings = renderPassState->GetAovBindings();
     for (const HdRenderPassAovBinding& aovBinding : aovBindings) {
-        HdMoonray_RenderBuffer* buffer = reinterpret_cast<HdMoonray_RenderBuffer*>(aovBinding.renderBuffer);
-        buffer->bind(aovBinding, camera);      
+        HdBprim* prim = aovBinding.renderBuffer;
+        if (!prim && !aovBinding.renderBufferId.IsEmpty()) {
+            prim = GetRenderIndex()->GetBprim(HdPrimTypeTokens->renderBuffer, aovBinding.renderBufferId);
+        }
+        if (auto* buffer = dynamic_cast<HdMoonray_RenderBuffer*>(prim)) {
+            buffer->bind(aovBinding, camera);
+        }
     }
 
     if (mRenderDelegate.renderer().isUpdateActive()) {      

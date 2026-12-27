@@ -7,7 +7,6 @@
 #include "light.h"
 #include "shader_utils.h"
 
-#include <cstdlib>
 #include <pxr/imaging/hd/material.h>
 #include <pxr/imaging/hd/materialSchema.h>
 #include <pxr/imaging/hd/materialNodeSchema.h>
@@ -142,17 +141,13 @@ getNodeParameterColorSpace(HdSceneDelegate* sceneDelegate,
     return TfToken();
 }
 
-// Keep file rules as the default until the host opts into authored
-// MaterialX colour spaces. Scalar/vector utility nodes always stay raw.
+// The parameter metadata is separate from the legacy network map.
 static bool
 useMaterialXFileColorSpace(const TfToken& identifier)
 {
-    const char* enabled = std::getenv("MOONRAY_MTLX_FILE_COLOR_SPACE");
-    if (!enabled || std::string(enabled) != "1") return false;
     const auto& id = identifier.GetString();
-    return id == "ND_image_color3" || id == "ND_image_color4" ||
-           id == "ND_tiledimage_color3" || id == "ND_tiledimage_color4" ||
-           id == "ND_hextiledimage_color3" || id == "ND_hextiledimage_color4";
+    return id.find("ND_image_") == 0 || id.find("ND_tiledimage_") == 0 ||
+           id.find("ND_hextiledimage_") == 0;
 }
 
 // construct a Moonray shader SceneObject from a HdMaterialNode, and set its parameters

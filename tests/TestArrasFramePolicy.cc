@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "../plugin/hd_moonray/ArrasFramePolicy.h"
+#include "../plugin/hd_moonray/ArrasUpdateSlot.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -82,6 +83,41 @@ void testWrap()
             "Reject ambiguous half-range revision");
 }
 
+
+void testCoalescedUpdates()
+{
+    hdMoonray::ArrasUpdateSlot slot;
+    require(!slot.waitingForPublication(), "The first viewport edit can be submitted");
+
+    slot.reserve(1);
+    require(slot.waitingForPublication(), "Further edits must stay pending as one update");
+    slot.publishedPicture(1);
+    require(slot.waitingForPublication(), "A progress-only frame cannot release the submission");
+    slot.receivedPicture(0);
+    slot.publishedPicture(0);
+    require(slot.needsPicture(1), "An older picture cannot release the submission");
+
+    slot.receivedPicture(1);
+    require(slot.waitingForPublication(), "Decoded intermediate image still needs a viewport copy");
+    require(!slot.needsPicture(1), "The ready picture survives while the viewport is paused");
+    slot.publishedPicture(1);
+    require(!slot.waitingForPublication(), "Publishing after resume permits the coalesced edit");
+    // An empty pending delta reserves no slot, so a final picture already
+    // displayed can remain converged and the next real edit can submit.
+    require(!slot.waitingForPublication(), "An empty delta leaves the submission slot open");
+
+    slot.reserve(2);
+    slot.receivedPicture(2);
+    slot.abandon();
+    require(!slot.waitingForPublication(), "Reconnect abandons the old in-flight revision");
+    slot.reserve(3);
+    slot.publishedPicture(2);
+    require(slot.needsPicture(3), "A retired revision cannot release the new submission");
+    slot.receivedPicture(3);
+    slot.publishedPicture(3);
+    require(!slot.waitingForPublication(), "The replacement scene can make progress");
+}
+
 } // namespace
 
 int main()
@@ -89,5 +125,6 @@ int main()
     testRapidUpdates();
     testSessionReplacement();
     testWrap();
+    testCoalescedUpdates();
     return 0;
 }

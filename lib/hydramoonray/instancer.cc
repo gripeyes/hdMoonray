@@ -458,7 +458,7 @@ HdMoonray_Instancer::lightTransforms(const VtIntArray& indices) const
         const VtMatrix4dArray& v = it->second.value.Get<VtMatrix4dArray>();
         if (not v.empty()) {
             for (size_t i = 0; i < count; ++i)
-                xforms[i] *= v[indices[i] % v.size()];
+                if (size_t(indices[i]) < v.size()) xforms[i] *= v[indices[i]];
         }
     }
 
@@ -467,7 +467,7 @@ HdMoonray_Instancer::lightTransforms(const VtIntArray& indices) const
         const VtVec3fArray& v = it->second.value.Get<VtVec3fArray>();
         if (not v.empty()) {
             for (size_t i = 0; i < count; ++i)
-                xforms[i] *= GfMatrix4d().SetScale(v[indices[i] % v.size()]);
+                if (size_t(indices[i]) < v.size()) xforms[i] *= GfMatrix4d().SetScale(v[indices[i]]);
         }
     }
 
@@ -476,7 +476,7 @@ HdMoonray_Instancer::lightTransforms(const VtIntArray& indices) const
         const VtQuathArray& v = it->second.value.Get<VtQuathArray>();
         if (not v.empty()) {
             for (size_t i = 0; i < count; ++i)
-                xforms[i] *= GfMatrix4d().SetRotate(v[indices[i] % v.size()]);
+                if (size_t(indices[i]) < v.size()) xforms[i] *= GfMatrix4d().SetRotate(v[indices[i]]);
         }
     }
 
@@ -485,7 +485,7 @@ HdMoonray_Instancer::lightTransforms(const VtIntArray& indices) const
         const VtVec3fArray& v = it->second.value.Get<VtVec3fArray>();
         if (not v.empty()) {
             for (size_t i = 0; i < count; ++i)
-                xforms[i] *= GfMatrix4d().SetTranslate(v[indices[i] % v.size()]);
+                if (size_t(indices[i]) < v.size()) xforms[i] *= GfMatrix4d().SetTranslate(v[indices[i]]);
         }
     }
 

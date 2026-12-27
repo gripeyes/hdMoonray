@@ -581,13 +581,22 @@ HdMoonray_Light::Sync(HdSceneDelegate *sceneDelegate,
 
     // The instances are copies of this light, so any change has to reach them
     _UpdateInstancer(sceneDelegate, dirtyBits);
-    if (!GetInstancerId().IsEmpty()) {
-        HdMoonray_Instancer* instancer = static_cast<HdMoonray_Instancer*>(
-            sceneDelegate->GetRenderIndex().GetInstancer(GetInstancerId()));
-        if (instancer) {
-            instancer->makeInstanceLights(id, mMoonrayLight.sceneObject(), mOn, mInstances);
-            mMoonrayLight.set("on", false); // only the instances give light
+    auto* instancer = GetInstancerId().IsEmpty() ? nullptr :
+        static_cast<HdMoonray_Instancer*>(sceneDelegate->GetRenderIndex().GetInstancer(GetInstancerId()));
+    if (instancer) {
+        instancer->makeInstanceLights(id, mMoonrayLight.sceneObject(), mOn, mInstances);
+        mMoonrayLight.set("on", false);
+    } else {
+        for (auto& instance : mInstances) {
+            if (instance.isNull()) continue;
+            UpdateGuard guard(renderDelegate, instance);
+            instance.set("on", false);
+            renderDelegate.scene().releaseCategory(instance, LightCategory, mLightLinkCategory);
+            renderDelegate.scene().releaseCategory(instance, ShadowCategory, mShadowLinkCategory);
         }
+        mInstances.clear();
+        // A prototype with an unresolved instancer must not illuminate the scene.
+        mMoonrayLight.set("on", GetInstancerId().IsEmpty() && mOn);
     }
 
     *dirtyBits = DirtyBits::Clean;

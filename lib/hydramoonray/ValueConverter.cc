@@ -399,9 +399,14 @@ ValueConverter::setAttribute(SceneObject* sceneObj, const Attribute* attribute,
             if (_setAttributeRef<Int, int>(sceneObj, attribute, val)) return;
         }
         break;
-    case TYPE_LONG:
-        if (_setAttributeRef<Long, long>(sceneObj, attribute, val)) return;
+    case TYPE_LONG: {
+        std::int64_t value;
+        if (_extractIntegral64(val, &value)) {
+            sceneObj->set(AttributeKey<Long>(*attribute), static_cast<Long>(value));
+            return;
+        }
         break;
+    }
     case TYPE_FLOAT:
         {
             std::int64_t int64Val = 0;
@@ -564,7 +569,7 @@ void _setUnit(SceneObject* sceneObj, const Attribute* attr)
      case TYPE_BOOL:   _set(sceneObj, attr, true); break;
      case TYPE_INT:    _set(sceneObj, attr, 1); break;
      case TYPE_STRING: _set(sceneObj, attr, String("")); break;
-     case TYPE_LONG:   _set(sceneObj, attr, (long)1); break;
+     case TYPE_LONG:   _set(sceneObj, attr, Long(1)); break;
      case TYPE_FLOAT:  _set(sceneObj, attr, 1.0f); break;
      case TYPE_DOUBLE: _set(sceneObj, attr, 1.0);  break;
      case TYPE_RGB:    _set(sceneObj, attr, Rgb(1,1,1)); break;

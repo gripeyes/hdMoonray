@@ -31,6 +31,86 @@ void await(Predicate predicate, const char* message)
     require(predicate(), message);
 }
 
+void testWatchdogAndBackoff()
+{
+    using hdMoonray::ArrasRecoveryPolicy;
+    ArrasRecoveryPolicy policy;
+    const auto now = ArrasRecoveryPolicy::Clock::time_point{};
+    policy.reset({2, 20s, 8s, 250ms});
+    require(!policy.watchdog(), "An idle worker does not need a watchdog");
+    policy.submitted(now);
+    require(policy.watchdog() == now + 20s, "New scene gets a preparation allowance");
+    policy.progress(now + 5s, 0.25f, -1.0f, false);
+    require(policy.watchdog() == now + 25s, "Actual prep progress extends the deadline");
+    policy.progress(now + 7s, 0.25f, -1.0f, false);
+    require(policy.watchdog() == now + 25s, "Repeated status does not extend the deadline");
+    policy.progress(now + 12s, 1.0f, 0.1f, true);
+    require(policy.watchdog() == now + 20s, "First picture switches to the rendering allowance");
+    policy.progress(now + 13s, 1.0f, 0.2f, true);
+    policy.progress(now + 14s, 1.0f, 0.2f, true);
+    require(policy.watchdog() == now + 21s, "Only advancing sample progress extends the rendering deadline");
+    policy.pause(true, now + 15s);
+    require(!policy.watchdog(), "Intentional pause disables the watchdog");
+    policy.pause(false, now + 1h);
+    require(policy.watchdog() == now + 1h + 8s, "Resume grants a new interval");
+    policy.complete();
+    require(!policy.watchdog(), "A completed render is healthy when idle");
+
+    require(policy.failed(now) && policy.retry() == now + 250ms, "First recovery backs off");
+    policy.retryStarted();
+    require(policy.failed(now + 1s) && policy.retry() == now + 1500ms, "Second recovery backs off longer");
+    policy.retryStarted();
+    require(!policy.failed(now + 2s), "The configured retry limit is terminal");
+    policy.picturePublished();
+    require(policy.failed(now + 3s) && policy.retry() == now + 3250ms,
+            "A healthy published picture resets the next failure's budget");
+}
+
+void testAutomaticRecovery()
+{
+    std::thread retired;
+    std::atomic<int> starts{0};
+    std::atomic<bool> inSession{false};
+    std::promise<void> reaping;
+    std::promise<void> release;
+    auto releaseReap = release.get_future();
+    {
+        ArrasLocalLifecycle owner(
+            [&] {
+                if (inSession.exchange(false) && starts == 1) {
+                    reaping.set_value();
+                    require(releaseReap.wait_for(2s) == std::future_status::ready, "Retirement barrier timed out");
+                }
+            },
+            [](bool) {},
+            [&](std::thread thread) { retired = std::move(thread); });
+        owner.requestStart([&](auto generation) {
+            require(!inSession.exchange(true), "Recovery starts only after the old stop");
+            ++starts;
+            return std::to_string(generation);
+        }, false, {2, 0ms, 0ms, 0ms});
+        await([&] { return owner.status().phase == Phase::Ready; }, "Initial worker ready");
+        auto generation = owner.status().generation;
+        require(owner.enqueue(generation, [] {}, true, 1) && !owner.sceneNeeded(),
+                "Initial scene was accepted");
+        owner.observedProgress(generation, 1, 1.0f, 1.0f, true, true);
+        owner.picturePublished(generation);
+        owner.postFailure(generation, "worker was reaped");
+        require(reaping.get_future().wait_for(2s) == std::future_status::ready, "Owner is reaping");
+        require(owner.sceneNeeded() && owner.status().phase == Phase::Recovering && starts == 1,
+                "Converged client sees recovery while the old SDK retires");
+        release.set_value();
+        await([&] { return owner.status().phase == Phase::Ready && starts == 2; },
+              "Owner reconnects without a host edit");
+        const auto replacement = owner.status().generation;
+        require(replacement != generation && owner.sceneNeeded(), "Replacement requires the full scene");
+        require(!owner.enqueue(generation, [] {}, true, 2), "Retired generation cannot accept scene");
+        require(owner.enqueue(replacement, [] {}, true, 2) && !owner.sceneNeeded(),
+                "Full replacement scene clears the host wake-up flag");
+    }
+    retired.join();
+}
+
 } // namespace
 
 int main()
@@ -126,4 +206,6 @@ int main()
             "Delegate release hands asynchronous child retirement to the reaper");
     allowClose.set_value();
     retired.join();
+    testWatchdogAndBackoff();
+    testAutomaticRecovery();
 }

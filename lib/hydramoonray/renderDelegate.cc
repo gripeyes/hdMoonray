@@ -156,7 +156,7 @@ VtDictionary
 HdMoonray_RenderDelegate::GetRenderStats() const
 {
     VtDictionary stats;
-    if (mScene.renderer() && mScene.renderer()->hasFailed()) {
+    if (mScene.renderer() && mScene.renderer()->isFrameComplete() && mScene.renderer()->hasFailed()) {
         // Houdini uses this integer to set the husk process exit status.
         static const TfToken huskErrorStatus("huskErrorStatus");
         static const TfToken rpAnn("renderProgressAnnotation");

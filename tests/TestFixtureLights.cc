@@ -42,7 +42,19 @@ public:
     bool GetVisible(const SdfPath&) override { return true; }
     GfMatrix4d GetTransform(const SdfPath&) override { return GfMatrix4d(1.0); }
 
+    SdfPath GetInstancerId(const SdfPath& primId) override
+    {
+        return primId == instancedLight ? instancer : SdfPath();
+    }
+
+    SdfPathVector GetInstancerPrototypes(const SdfPath&) override { return {instancedLight}; }
+    VtIntArray GetInstanceIndices(const SdfPath&, const SdfPath&) override { return indices; }
+    GfMatrix4d GetInstancerTransform(const SdfPath&) override { return GfMatrix4d(1.0); }
+
     std::map<TfToken, VtValue> values;
+    SdfPath instancedLight;
+    SdfPath instancer;
+    VtIntArray indices;
 };
 
 void sync(HdMoonray_RenderDelegate& renderer, LightParams& params, HdMoonray_Light& light,
@@ -66,6 +78,45 @@ void checkColor(const rdl2::Rgb& actual, const GfVec3f& expected, const char* me
     require(std::abs(actual.r - expected[0]) < 1e-5f &&
             std::abs(actual.g - expected[1]) < 1e-5f &&
             std::abs(actual.b - expected[2]) < 1e-5f, message);
+}
+
+void testInstancedDefaultLight()
+{
+    HdMoonray_RenderDelegate renderer(new NullRenderer);
+    std::unique_ptr<HdRenderIndex> index(HdRenderIndex::New(&renderer, {}));
+    LightParams params(index.get());
+    params.instancedLight = SdfPath("/fixtures/instanced");
+    params.instancer = SdfPath("/fixtures/instancer");
+    params.indices = VtIntArray{0};
+    index->InsertInstancer(&params, params.instancer);
+
+    MoonrayAssignment assignment;
+    renderer.scene().updateAssignmentFromCategories(assignment, {});
+    const auto* fallback = renderer.sceneContext().getSceneObject("/DEFAULT/defaultLight");
+    require(fallback && fallback->get<rdl2::Bool>("on"), "fallback did not start active");
+
+    HdMoonray_Light light(HdPrimTypeTokens->sphereLight, params.instancedLight);
+    sync(renderer, params, light, HdLight::AllDirty);
+    const auto& copy = getLight(renderer, params.instancedLight, "SphereLight", "_i0");
+    require(!fallback->get<rdl2::Bool>("on"), "fallback stayed on alongside a copy");
+
+    params.indices.clear();
+    sync(renderer, params, light);
+    require(!copy.get<rdl2::Bool>("on") && fallback->get<rdl2::Bool>("on"),
+            "zero copies suppressed fallback lighting");
+
+    params.indices = VtIntArray{0};
+    sync(renderer, params, light);
+    require(copy.get<rdl2::Bool>("on") && !fallback->get<rdl2::Bool>("on"),
+            "restored copy did not suppress the fallback");
+
+    params.instancer = SdfPath();
+    sync(renderer, params, light, HdLight::AllDirty);
+    getLight(renderer, params.instancedLight, "SphereLight");
+    require(!copy.get<rdl2::Bool>("on") && !fallback->get<rdl2::Bool>("on"),
+            "detaching did not transfer illumination to the prototype");
+    light.Finalize(renderer.GetRenderParam());
+    require(fallback->get<rdl2::Bool>("on"), "deleting the last fixture did not restore the fallback");
 }
 
 void testSphereShaping(HdMoonray_RenderDelegate& renderer, LightParams& params)
@@ -218,6 +269,7 @@ void testTemperature(HdMoonray_RenderDelegate& renderer, LightParams& params)
 int main()
 {
     try {
+        testInstancedDefaultLight();
         HdMoonray_RenderDelegate renderer(new NullRenderer);
         std::unique_ptr<HdRenderIndex> index(HdRenderIndex::New(&renderer, {}));
         LightParams params(index.get());

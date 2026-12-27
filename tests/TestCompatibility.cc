@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#include <hydramoonray/ColorManagement.h>
 #include <hydramoonray/ValueConverter.h>
 #include <hydramoonray/mesh.h>
 #include <hydramoonray/renderPass.h>
@@ -8,6 +9,7 @@
 #include <pxr/usd/sdf/assetPath.h>
 #include <scene_rdl2/scene/rdl2/SceneContext.h>
 
+#include <cstdlib>
 #include <iostream>
 #include <stdexcept>
 
@@ -20,6 +22,26 @@ namespace {
 void require(bool condition, const char* message)
 {
     if (!condition) throw std::runtime_error(message);
+}
+
+void testExplicitColorConfigRefresh()
+{
+    ColorManagement color;
+    const char* env = std::getenv("OCIO");
+    const bool hadEnv = env != nullptr;
+    const std::string original = env ? env : "";
+    const std::string changed = original + ".test-refresh";
+    setenv("OCIO", changed.c_str(), 1);
+    const bool reloadedBySetting = color.setRenderingColorSpace(TfToken());
+    require(!color.refreshConfig(false), "native scene index adopted a partial config change");
+    const bool reloadedByRefresh = color.refreshConfig();
+    const bool reloadedTwice = color.refreshConfig();
+    if (hadEnv) setenv("OCIO", original.c_str(), 1);
+    else unsetenv("OCIO");
+    color.refreshConfig();
+
+    require(!reloadedBySetting, "setting the same target adopted a different config");
+    require(reloadedByRefresh && !reloadedTwice, "config refresh did not adopt the change once");
 }
 
 void testRenderRoute()
@@ -144,6 +166,7 @@ void testRampPointCount()
 int main()
 {
     try {
+        testExplicitColorConfigRefresh();
         testRenderRoute();
         testMeshResolution();
         testReservedAttributeMaps();

@@ -19,7 +19,7 @@ public:
     ColorManagement();
     ~ColorManagement();
 
-    bool refreshConfig();
+    bool refreshConfig(bool canRefresh = true);
     bool setRenderingColorSpace(const pxr::TfToken& token);
     const std::string& sourceColorSpace() const;
     const std::string& workingColorSpace() const;

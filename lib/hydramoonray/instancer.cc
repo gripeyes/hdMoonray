@@ -13,6 +13,8 @@
 #include <pxr/base/gf/vec2f.h>
 #include <pxr/base/gf/quath.h>
 
+#include <scene_rdl2/scene/rdl2/Light.h>
+
 #include <algorithm>
 
 
@@ -370,7 +372,7 @@ HdMoonray_Instancer::makeInstanceGeometry(const SdfPath& prototypeId,
     }
 
 }
-void
+bool
 HdMoonray_Instancer::makeInstanceLights(const SdfPath& prototypeId,
                                         MoonrayObject prototype,
                                         bool on,
@@ -437,6 +439,7 @@ HdMoonray_Instancer::makeInstanceLights(const SdfPath& prototypeId,
         }
     }
 
+    bool active = false;
     for (size_t i = 0; i < count; i++) {
         if (!instances[i].isValid()) {
             std::string suffix = "_i" + std::to_string(i);
@@ -462,10 +465,11 @@ HdMoonray_Instancer::makeInstanceLights(const SdfPath& prototypeId,
             index /= l.indices.size();
         }
         instances[i].endUpdate();
+        active = active || instances[i].sceneObjectAs<rdl2::Light>()->get(rdl2::Light::sOnKey);
         renderDelegate.scene().setCategory(instances[i], LightCategory, lightLinkCategory);
         renderDelegate.scene().setCategory(instances[i], ShadowCategory, shadowLinkCategory);
     }
-
+    return active;
 }
 
 std::vector<GfMatrix4d>

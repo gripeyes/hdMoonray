@@ -23,6 +23,7 @@ namespace hdMoonray
 
 HdMoonray_RenderPass::~HdMoonray_RenderPass()
 {
+    retireProductOutputs();
 }
 
 bool
@@ -177,6 +178,7 @@ HdMoonray_RenderPass::execFromRenderPassState(const HdRenderPassStateSharedPtr& 
     
 
     // AOV bindings
+    std::set<SdfPath> boundBufferIds;
     const HdRenderPassAovBindingVector& aovBindings = renderPassState->GetAovBindings();
     for (const HdRenderPassAovBinding& aovBinding : aovBindings) {
         HdBprim* prim = aovBinding.renderBuffer;
@@ -185,8 +187,10 @@ HdMoonray_RenderPass::execFromRenderPassState(const HdRenderPassStateSharedPtr& 
         }
         if (auto* buffer = dynamic_cast<HdMoonray_RenderBuffer*>(prim)) {
             buffer->bind(aovBinding, camera);
+            boundBufferIds.insert(buffer->GetId());
         }
     }
+    retireRemovedAovBindings(std::move(boundBufferIds));
 
     if (mRenderDelegate.renderer().isUpdateActive()) {      
         mDeferIsConverged = false;
@@ -206,6 +210,20 @@ HdMoonray_RenderPass::execFromRenderPassState(const HdRenderPassStateSharedPtr& 
     }
 }
 
+void
+HdMoonray_RenderPass::retireRemovedAovBindings(std::set<SdfPath> currentBufferIds)
+{
+    for (const SdfPath& id : mBoundAovBuffers) {
+        if (currentBufferIds.count(id)) continue;
+        // A Bprim may already have been deleted, in which case Finalize retired its outputs.
+        if (auto* buffer = dynamic_cast<HdMoonray_RenderBuffer*>(
+                GetRenderIndex()->GetBprim(HdPrimTypeTokens->renderBuffer, id))) {
+            buffer->unbind();
+        }
+    }
+    mBoundAovBuffers = std::move(currentBufferIds);
+}
+
 // Execute a render described by a RenderSettings prim. Used for batch rendering.
 // Render buffers are not used : output is written directly to disk by Moonray.
 // This function returns when all the products are rendered. IsConverged() will return true after return.
@@ -215,6 +233,7 @@ HdMoonray_RenderPass::execFromRenderSettingsPrim(const HdMoonray_RenderSettings*
     std::cout << "Using RenderSettings prim " << rsprim->GetId() << std::endl;
     const HdRenderSettings::RenderProducts& products = rsprim->GetRenderProducts();
     if (products.empty()) {
+        retireProductOutputs();
         mProductRenderComplete = true;
         Logger::error("RenderSettings prim ", rsprim->GetId(), " has no products");
         return;
@@ -232,8 +251,23 @@ HdMoonray_RenderPass::execFromRenderSettingsPrim(const HdMoonray_RenderSettings*
 }
 
 void
+HdMoonray_RenderPass::retireProductOutputs()
+{
+    if (mProductOutputs.empty()) return;
+
+    mRenderDelegate.scene().beginUpdate();
+    for (auto& output : mProductOutputs) {
+        output.finalize();
+    }
+    mProductOutputs.clear();
+}
+
+void
 HdMoonray_RenderPass::renderProduct(const HdRenderSettings::RenderProduct& product)
 {
+    // Keep the last product's outputs valid through export and retire them
+    // when the next product or viewport render is about to be configured.
+    retireProductOutputs();
     std::cout << "  Rendering product " << product.name << std::endl;
     // render tags TODO
 
@@ -256,14 +290,14 @@ HdMoonray_RenderPass::renderProduct(const HdRenderSettings::RenderProduct& produ
     
     // aovs
     std::string outputFile = product.name.GetString();
-    std::vector<HdMoonray_RenderVar> renderVars(product.renderVars.size());
+    mProductOutputs.resize(product.renderVars.size());
     unsigned i = 0;
     for (const HdRenderSettings::RenderProduct::RenderVar& renderVar : product.renderVars) {
         std::cout << "    Var " << renderVar.sourceName << std::endl;
         for (const auto& entry : renderVar.namespacedSettings) {
             std::cout << "      " << entry.first << "=" << entry.second << std::endl;
         }
-        renderVars[i].setAov(product, renderVar, &mRenderDelegate);
+        mProductOutputs[i].setAov(product, renderVar, i, &mRenderDelegate);
         ++i;
     }
 
@@ -371,10 +405,13 @@ HdMoonray_RenderPass::_Execute(const HdRenderPassStateSharedPtr& renderPassState
     // Rendering the product directly to disk leaves those buffers unfilled,
     // and the client then saves an all-zero image over MoonRay's output.
     if (useRenderPassState(rsprim != nullptr, isHoudini, hasAovBindings)) {
+        retireProductOutputs();
         mProductRenderComplete = false;
         execFromRenderPassState(renderPassState, renderTags, sceneIndex);
         return;
     }
+
+    retireRemovedAovBindings({});
 
     // Offline product renders are one-shot, but any scene or RenderSettings
     // change must clear completion so Hydra can execute the updated product.

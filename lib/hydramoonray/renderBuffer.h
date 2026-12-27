@@ -53,6 +53,7 @@ public:
 
     // hdMoonray api:
     void bind(const pxr::HdRenderPassAovBinding&, const HdMoonray_Camera*);
+    void unbind();
 
 private:
     void _Deallocate() override;

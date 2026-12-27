@@ -31,7 +31,7 @@ public:
 
     void beginUpdate() override;
     void endUpdate() override;
-    bool isUpdateActive() const override { return mUpdateActive; }
+    bool isUpdateActive() const override;
     // force the next endUpdate to send a delta, even if it is empty
     void forceUpdate() { mUpdateActive = true; mSendEmptyUpdate = true; }
 
@@ -42,7 +42,7 @@ public:
     float getProgress() const override;
     float getElapsedSeconds() const override;
     bool isFrameComplete() const override;
-    bool hasFailed() const override { return mFailed; }
+    bool hasFailed() const override;
 
     bool allocate(MoonrayOutput, PixelData&, const PixelSize&) override;
     bool resolve(MoonrayOutput, PixelData&,bool forceUpdate = false) override;
@@ -65,7 +65,7 @@ private:
     // Replace the frame receiver, applying the current denoise settings to it
     void resetReceiver();
     std::shared_ptr<mcrt_dataio::ClientReceiverFb> makeReceiver(ArrasLocalLifecycle::Generation generation);
-    void requestLocalStart(bool resetFailureCount);
+    void requestLocalStart();
     void retireLocalTransport();
     void forgetLocalReceiver();
     bool prepareLocalReceiver(const ArrasLocalLifecycle::Status& status);

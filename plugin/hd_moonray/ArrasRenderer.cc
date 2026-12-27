@@ -15,7 +15,9 @@
 #include <message_api/messageapi_names.h>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <optional>
@@ -101,15 +103,31 @@ namespace hdMoonray {
 
 struct ArrasRenderer::LocalTransport
 {
-    // Only the lifecycle worker accesses this SDK.
+    struct ExitSignal {
+        std::mutex mutex;
+        std::condition_variable changed;
+        bool reaped = false;
+    };
+
+    // Only the lifecycle worker accesses the SDK and the active exit signal.
     std::unique_ptr<arras4::sdk::SDK> sdk;
+    std::shared_ptr<ExitSignal> exitSignal;
 
     void stop()
     {
         if (!sdk) return;
+        if (exitSignal) {
+            // Keep the SDK and its termination callback alive until Arras
+            // reports compExited after reaping the previous process.
+            sdk->resume();
+            sdk->shutdownSession();
+            std::unique_lock<std::mutex> lock(exitSignal->mutex);
+            if (!exitSignal->changed.wait_for(lock, std::chrono::seconds(10), [&] { return exitSignal->reaped; })) {
+                throw std::runtime_error("Previous local Arras worker has not exited");
+            }
+        }
         auto retired = std::move(sdk);
-        // A stopped process must be resumed before Arras can reap it.
-        retired->resume();
+        exitSignal.reset();
         retired->disconnect();
     }
 };
@@ -194,35 +212,28 @@ ArrasRenderer::retireLocalTransport()
 }
 
 void
-ArrasRenderer::requestLocalStart(bool resetFailureCount)
+ArrasRenderer::requestLocalStart()
 {
     using Lifecycle = ArrasLocalLifecycle;
-    if (resetFailureCount) mFailedConnects = 0;
-    if (mFailedConnects > mSettings.getMaxConnectRetries()) {
-        mFailed = true;
-        mUpdateActive = false;
-        return;
-    }
     if (!mUsingLocalOwner && mSessionActive) disconnect();
     if (!mLocalLifecycle) {
         auto transport = mLocalTransport = std::make_shared<LocalTransport>();
         mLocalCallbacks = std::make_shared<LocalCallbacks>();
         mLocalCallbacks->renderer = this;
         auto& reaper = localThreadReaper();
-        mLocalLifecycle = std::make_shared<Lifecycle>(
+        std::atomic_store(&mLocalLifecycle, std::make_shared<Lifecycle>(
             [transport] { transport->stop(); },
             [transport](bool paused) {
                 if (paused) transport->sdk->pause();
                 else transport->sdk->resume();
             },
-            [&reaper](std::thread worker) { reaper.retire(std::move(worker)); });
+            [&reaper](std::thread worker) { reaper.retire(std::move(worker)); }));
     }
 
     auto definition = mSettings.getSessionDefinition();
     auto options = mSettings.getSessionOptions();
     forgetLocalReceiver();
     mUsingLocalOwner = true;
-    ++mFailedConnects;
     mFailed = false;
     mFrameComplete = false;
     mUpdateActive = true;
@@ -231,6 +242,20 @@ ArrasRenderer::requestLocalStart(bool resetFailureCount)
     auto transport = mLocalTransport;
     std::weak_ptr<Lifecycle> lifecycle = mLocalLifecycle;
     std::weak_ptr<LocalCallbacks> callbacks = mLocalCallbacks;
+    ArrasRecoveryPolicy::Config recovery;
+    if (isHoudini()) {
+        recovery.retries = std::max(0, mSettings.getMaxConnectRetries());
+        if (const char* setting = std::getenv("HDMOONRAY_LOCAL_WATCHDOG_SECONDS")) {
+            int seconds = 0;
+            const char* end = setting + std::strlen(setting);
+            const auto parsed = std::from_chars(setting, end, seconds);
+            if (parsed.ec == std::errc{} && parsed.ptr == end && seconds > 0) {
+                recovery.prepTimeout = recovery.renderTimeout = std::chrono::seconds(seconds);
+            }
+        }
+    } else {
+        recovery.prepTimeout = recovery.renderTimeout = ArrasRecoveryPolicy::Duration::zero();
+    }
     mLocalLifecycle->requestStart(
         [transport, lifecycle, callbacks, definition = std::move(definition),
          options = std::move(options)](Lifecycle::Generation generation) {
@@ -248,13 +273,23 @@ ArrasRenderer::requestLocalStart(bool resetFailureCount)
                     owner->postFailure(generation, std::string("Arras connection lost: ") + e.what());
                 }
             });
-            sdk.setStatusHandler([lifecycle, generation](const std::string& msg) {
+            auto exitSignal = std::make_shared<LocalTransport::ExitSignal>();
+            sdk.setStatusHandler([lifecycle, generation, exitSignal](const std::string& msg) {
                 if (const auto reason = stoppedReason(msg)) {
+                    if (reason->rfind("Arras session stopped: compExited:", 0) == 0) {
+                        {
+                            std::lock_guard<std::mutex> lock(exitSignal->mutex);
+                            exitSignal->reaped = true;
+                        }
+                        exitSignal->changed.notify_one();
+                    }
                     if (auto owner = lifecycle.lock()) owner->postFailure(generation, *reason);
                 }
             });
-            return sdk.createSession(definition, "arras:local", options);
-        }, mPaused);
+            auto session = sdk.createSession(definition, "arras:local", options);
+            if (!session.empty()) transport->exitSignal = std::move(exitSignal);
+            return session;
+        }, mPaused, recovery);
 }
 
 bool
@@ -267,6 +302,11 @@ ArrasRenderer::prepareLocalReceiver(const ArrasLocalLifecycle::Status& status)
         mLocalReceiving = makeReceiver(status.generation);
         mLocalReceiverGeneration = status.generation;
         mLocalFrames.setSession(status.session);
+        // An update sent to the retired worker can never publish a picture.
+        mLocalUpdate.abandon();
+        mFirstMessageSent = false;
+        mFailed = false;
+        mFrameComplete = false;
         setStatusString("Connected");
     }
     return true;
@@ -348,7 +388,7 @@ void
 ArrasRenderer::restartRenderer()
 {
     if (mSettings.isLocalMode()) {
-        requestLocalStart(true);
+        requestLocalStart();
         mSettings.clearReconnectRequired();
     } else {
         retireLocalTransport();
@@ -364,7 +404,7 @@ ArrasRenderer::~ArrasRenderer()
         std::lock_guard<std::mutex> lock(mLocalCallbacks->mutex);
         mLocalCallbacks->renderer = nullptr;
     }
-    mLocalLifecycle.reset();
+    std::atomic_store(&mLocalLifecycle, std::shared_ptr<ArrasLocalLifecycle>{});
 
     // Remote teardown retains its existing synchronous behavior.
     if (mSessionActive || mConnected) disconnect();
@@ -449,7 +489,8 @@ ArrasRenderer::messageHandler(const arras4::api::Message& msg,
     std::shared_ptr<mcrt_dataio::ClientReceiverFb> retiredDisplay;
     std::unique_lock<std::mutex> guard(mMutex);
 
-    if (generation && generation != mLocalReceiverGeneration) {
+    if (generation && (generation != mLocalReceiverGeneration ||
+                       !mLocalLifecycle->acceptsFrames(generation))) {
         guard.unlock();
         // Admission rejects credits for an obsolete generation.
         if (msg.classId() == mcrt::ProgressiveFrame::ID) acknowledgeProgressiveFrame(generation);
@@ -497,15 +538,19 @@ ArrasRenderer::messageHandler(const arras4::api::Message& msg,
             return;
         }
 
-        if (generation && hasImage) {
-            mLocalFrames.published(revision, frameMsg->mSnapshotId);
-            if ((mDisplayedGeneration != generation || mLocalUpdate.needsPicture(revision)) &&
+        if (generation) {
+            const bool picture = hasImage &&
                 std::any_of(frameMsg->mBuffers.begin(), frameMsg->mBuffers.end(),
                             [](const mcrt::BaseFrame::DataBuffer& buffer) {
                                 return buffer.mDataLength && buffer.mName &&
                                     std::strcmp(buffer.mName,
                                                 scene_rdl2::grid_util::ProgressiveFrameBufferName::Beauty) == 0;
-                            })) {
+                            });
+            mLocalLifecycle->observedProgress(generation, revision, receiver->getRenderPrepProgress(),
+                                              hasImage ? frameMsg->getProgress() : -1.0f, picture,
+                                              hasImage && frameMsg->getStatus() == mcrt::BaseFrame::FINISHED);
+            if (hasImage) mLocalFrames.published(revision, frameMsg->mSnapshotId);
+            if (picture) {
                 mLocalUpdate.receivedPicture(revision);
                 // Keep the old display while the replacement has only stats.
                 if (mDisplayedGeneration != generation) {
@@ -753,17 +798,23 @@ ArrasRenderer::endUpdate()
     using Lifecycle = ArrasLocalLifecycle;
     using Phase = Lifecycle::Phase;
     const bool local = mSettings.isLocalMode();
-    auto status = mUsingLocalOwner ? mLocalLifecycle->status() : Lifecycle::Status{};
-    if (mUsingLocalOwner && status.phase == Phase::Failed && !mFailed) {
+    const auto status = mUsingLocalOwner ? mLocalLifecycle->status() : Lifecycle::Status{};
+    if (mUsingLocalOwner && (status.phase == Phase::Recovering ||
+                            (status.phase == Phase::Restarting && !status.error.empty()))) {
+        setStatusString("Recovering local Arras: " + status.error);
+    }
+    const bool reconnect = mSettings.getReconnectRequired();
+    if (mUsingLocalOwner && status.phase == Phase::Failed && local && !reconnect) {
         setStatusString(status.error);
         mFailed = true;
+        mUpdateActive = false;
+        return;
     }
-    if (!mUpdateActive || mPaused) return;
+    if ((!mUpdateActive && !status.sceneNeeded) || mPaused) return;
 
-    const bool reconnect = mSettings.getReconnectRequired();
     if (local) {
-        if (!mUsingLocalOwner || reconnect || status.phase == Phase::Failed || status.phase == Phase::Stopped) {
-            requestLocalStart(reconnect);
+        if (!mUsingLocalOwner || reconnect || status.phase == Phase::Stopped) {
+            requestLocalStart();
             mSettings.clearReconnectRequired();
             return;
         }
@@ -828,7 +879,8 @@ ArrasRenderer::endUpdate()
         // If later SDK enqueue fails, the replacement receives the full scene.
         auto transport = mLocalTransport;
         if (!mLocalLifecycle->enqueue(status.generation,
-                                      [transport, rdlMsg] { transport->sdk->sendMessage(rdlMsg); }, true)) {
+                                      [transport, rdlMsg] { transport->sdk->sendMessage(rdlMsg); },
+                                      true, rdlMsg->mSyncId)) {
             std::lock_guard<std::mutex> guard(mMutex);
             mLocalUpdate.abandon();
             return;
@@ -857,12 +909,25 @@ ArrasRenderer::endUpdate()
 }
 
 bool
+ArrasRenderer::isUpdateActive() const
+{
+    if (mUpdateActive) return true;
+    const auto owner = std::atomic_load(&mLocalLifecycle);
+    return owner && (owner->sceneNeeded() || (!mFailed && owner->terminalFailure()));
+}
+
+bool
+ArrasRenderer::hasFailed() const
+{
+    if (mFailed) return true;
+    const auto owner = std::atomic_load(&mLocalLifecycle);
+    return owner && owner->terminalFailure();
+}
+
+bool
 ArrasRenderer::isFrameComplete() const
 {
-    // Asks whether the current image in mFbReceiver is a complete render of the last update sent
-    // out. Sending a new update sets this immediately to false, until a new image comes in that
-    // completes the render of the new update. No image will come from a failed renderer.
-    return !mUpdateActive && (mFrameComplete || mFailed);
+    return !isUpdateActive() && (mFrameComplete || hasFailed());
 }
 
 }

@@ -192,6 +192,7 @@ template<typename T, typename H>
 struct Converter<std::vector<T>, pxr::VtArray<H>>
 {
     static std::vector<T> _(const pxr::VtArray<H>& v) {
+        if (v.empty()) return {};
         const T* p = &(RefConverter<T,H>::_(v[0]));
         return std::vector<T>(p, p + v.size());
     }
@@ -202,6 +203,7 @@ template<>
 struct Converter<BoolVector, pxr::VtArray<bool>>
 {
     static BoolVector _(const pxr::VtArray<bool>& v) {
+        if (v.empty()) return {};
         return BoolVector(&v[0], &v[0] + v.size());
     }
 };

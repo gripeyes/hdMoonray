@@ -302,6 +302,8 @@ ArrasRenderer::prepareLocalReceiver(const ArrasLocalLifecycle::Status& status)
         mLocalReceiving = makeReceiver(status.generation);
         mLocalReceiverGeneration = status.generation;
         mLocalFrames.setSession(status.session);
+        // An update sent to the retired worker can never publish a picture.
+        mLocalUpdate.abandon();
         mFirstMessageSent = false;
         mFailed = false;
         mFrameComplete = false;

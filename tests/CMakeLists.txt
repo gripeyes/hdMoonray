@@ -42,3 +42,8 @@ add_test(NAME hdmoonray_fixture_lights COMMAND hdmoonray_fixture_lights_test)
 set_tests_properties(hdmoonray_fixture_lights PROPERTIES
     LABELS "unit"
     ENVIRONMENT "RDL2_DSO_PATH=${CMAKE_INSTALL_PREFIX}/rdl2dso.proxy:${CMAKE_INSTALL_PREFIX}/rdl2dso")
+
+add_executable(hdmoonray_arras_frame_policy_test TestArrasFramePolicy.cc)
+HdMoonray_cxx_compile_features(hdmoonray_arras_frame_policy_test)
+add_test(NAME hdmoonray_arras_frame_policy COMMAND hdmoonray_arras_frame_policy_test)
+set_tests_properties(hdmoonray_arras_frame_policy PROPERTIES LABELS "unit")

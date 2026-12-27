@@ -24,6 +24,7 @@ public:
     arras4::client::SessionOptions getSessionOptions();
 
     void applySettings(const RenderSettings&);
+    bool isLocalMode() const { return mLocalMode; }
     bool getReconnectRequired() { return mReconnectRequired; }
     void clearReconnectRequired() { mReconnectRequired = false; }
     int getMaxConnectRetries() { return mMaxConnectRetries; }

@@ -4,7 +4,6 @@
 #include "ArrasRenderer.h"
 #include <hydramoonray/RenderSettings.h>
 #include <hydramoonray/HdmLog.h>
-#include <hydramoonray/Utils.h>
 
 #include <scene_rdl2/scene/rdl2/RenderOutput.h>
 #include <scene_rdl2/scene/rdl2/BinaryWriter.h>
@@ -16,7 +15,9 @@
 #include <message_api/messageapi_names.h>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <optional>
@@ -244,8 +245,14 @@ ArrasRenderer::requestLocalStart()
     ArrasRecoveryPolicy::Config recovery;
     if (isHoudini()) {
         recovery.retries = std::max(0, mSettings.getMaxConnectRetries());
-        const int timeout = getEnv("HDMOONRAY_LOCAL_WATCHDOG_SECONDS", 0);
-        if (timeout > 0) recovery.prepTimeout = recovery.renderTimeout = std::chrono::seconds(timeout);
+        if (const char* setting = std::getenv("HDMOONRAY_LOCAL_WATCHDOG_SECONDS")) {
+            int seconds = 0;
+            const char* end = setting + std::strlen(setting);
+            const auto parsed = std::from_chars(setting, end, seconds);
+            if (parsed.ec == std::errc{} && parsed.ptr == end && seconds > 0) {
+                recovery.prepTimeout = recovery.renderTimeout = std::chrono::seconds(seconds);
+            }
+        }
     } else {
         recovery.prepTimeout = recovery.renderTimeout = ArrasRecoveryPolicy::Duration::zero();
     }

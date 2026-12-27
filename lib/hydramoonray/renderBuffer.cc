@@ -37,13 +37,11 @@ HdMoonray_RenderBuffer::Allocate(const GfVec3i& dimensions, HdFormat format, boo
 {
     hdmLogRenderBuffer("Allocate",GetId());
 
-    if (dimensions[2] != 1) {
+    if (dimensions[0] < 0 || dimensions[1] < 0 || dimensions[2] != 1) {
         Logger::error(GetId(), ": dimensions ", dimensions, " unsupported");
         hdmLogRenderBuffer("EndAllocateErr",GetId());
         return false;
     }
-
-    mFormat = format;
 
     PixelSize request;
     switch (format) {
@@ -64,8 +62,16 @@ HdMoonray_RenderBuffer::Allocate(const GfVec3i& dimensions, HdFormat format, boo
     request.mWidth = dimensions[0];
     request.mHeight = dimensions[1];
 
+    // PixelData and the renderer multiply the dimensions as unsigned.
+    if (request.mHeight && request.mWidth >
+        std::numeric_limits<unsigned>::max() / request.mHeight / request.mChannels) {
+        Logger::error(GetId(), ": render buffer too large ", dimensions);
+        return false;
+    }
+
     mRenderDelegate->applySettings();
     bool ret = mRenderDelegate->renderer().allocate(mRenderVar.renderOutput(), mPixelData, request);
+    if (ret) mFormat = format;
     hdmLogRenderBuffer("EndAllocate",GetId());
     return ret;
 }

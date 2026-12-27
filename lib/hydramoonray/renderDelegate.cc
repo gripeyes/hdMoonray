@@ -370,7 +370,12 @@ HdMoonray_RenderDelegate::SetRenderSetting(TfToken const& key, VtValue const& va
 void
 HdMoonray_RenderDelegate::setRenderingColorSpace(const TfToken& token)
 {
-    if (!mColorManagement.setRenderingColorSpace(token)) return;
+    if (mColorManagement.setRenderingColorSpace(token)) colorConfigChanged();
+}
+
+void
+HdMoonray_RenderDelegate::colorConfigChanged()
+{
 
     const std::string message =
         "hdMoonray OCIO renderingColorSpace changed: " +
@@ -408,6 +413,7 @@ HdMoonray_RenderDelegate::markColorDependentSprimsDirty()
 void
 HdMoonray_RenderDelegate::applySettings()
 {
+    if (mColorManagement.refreshConfig()) colorConfigChanged();
     unsigned v = GetRenderSettingsVersion();
     if (v != mPreviousRenderSettings) {
         mPreviousRenderSettings = v;

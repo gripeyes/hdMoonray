@@ -110,6 +110,7 @@ private:
     } renderParam;
 
     void _constructor();
+    void colorConfigChanged();
     void setRenderingColorSpace(const pxr::TfToken& token);
     void markColorDependentSprimsDirty();
     ColorManagement mColorManagement;

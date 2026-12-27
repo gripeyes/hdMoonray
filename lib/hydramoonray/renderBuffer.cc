@@ -76,17 +76,21 @@ HdMoonray_RenderBuffer::bind(const HdRenderPassAovBinding& aovBinding, const HdM
     mNear = camera->getNear();
     mFar = camera->getFar();
 
-    if (aovBinding.clearValue.IsHolding<GfVec4f>()) {
-        GfVec4f v = aovBinding.clearValue.Get<GfVec4f>();
-        if (v != clearValue) {
-            clearValue = v;
-            mPixelData.filmActivity = ~0; // make it recomposite even if render has finished
-        }
+    const auto clear = aovBinding.clearValue.GetWithDefault<GfVec4f>(GfVec4f(0));
+    if (clear != clearValue) {
+        clearValue = clear;
+        mPixelData.filmActivity = ~0u;
     }
 
     if (bound()) {
-        return; // Hydra does not reuse render buffers for different aovs, so assume it is unchanged
+        if (mAovName == aovBinding.aovName && mAovSettings == aovBinding.aovSettings) return;
+        mRenderDelegate->scene().beginUpdate();
+        mRenderVar.finalize();
+        mRenderVar = HdMoonray_RenderVar();
+        mPixelData.filmActivity = ~0u;
     }
+    mAovName = aovBinding.aovName;
+    mAovSettings = aovBinding.aovSettings;
 
     hdmLogRenderBuffer("Bind", GetId());
     mBound = true;

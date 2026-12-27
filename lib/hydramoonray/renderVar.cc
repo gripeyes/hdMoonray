@@ -238,10 +238,12 @@ HdMoonray_RenderVar::buildOutputs(const TfToken& sourceName,
             // cryptomatte requires a primvar output as well as the main cryptomatte output
             std::string deepIdName = renderDelegate->options().getDeepIdAttrName();
             if (deepIdName.empty()) deepIdName = "cryptoId";
-            MoonrayOutput dummyOutput = renderDelegate->scene().createRenderOutput("/_outputs/cryptomatte_primvar");
-            dummyOutput.setAsPrimvar(deepIdName, HdFormatFloat32);
+            MoonrayOutput dummyOutput = renderDelegate->scene().createRenderOutput(prefix + "cryptomatte_primvar");
+            if (dummyOutput.isValid()) {
+                dummyOutput.setAsPrimvar(deepIdName, HdFormatFloat32);
+                mExtraOutputs.push_back(dummyOutput);
+            }
 
-            mOutput = renderDelegate->scene().createRenderOutput("/_outputs/cryptomatte");
             mOutput.setAsCryptomatte();
 
         } else if (sourceName == HdAovTokens->depth || sourceName == HdAovTokens->cameraDepth) {

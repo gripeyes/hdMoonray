@@ -9,6 +9,7 @@
 #include "HdmLog.h"
 #include "instancer.h"
 #include "hydra2_utils.h"
+#include "PhysicalTemperature.h"
 #include "tokens.h"
 
 #include <pxr/imaging/hd/sceneDelegate.h>
@@ -476,6 +477,7 @@ HdMoonray_Light::syncParams(const SdfPath& id,
                 (*attrIt).set(radius);
                 continue;
             } else if (luxName == HdLightTokens->color) {
+                const auto& colorManagement = renderDelegate.colorManagement();
                 GfVec3f color(1.0f);
                 val = sceneDelegate->GetLightParamValue(id, luxName);
                 if (val.IsHolding<GfVec3f>()) color = val.UncheckedGet<GfVec3f>();
@@ -484,6 +486,17 @@ HdMoonray_Light::syncParams(const SdfPath& id,
                     val = sceneDelegate->GetLightParamValue(id, HdLightTokens->colorTemperature);
                     if (val.IsHolding<float>()) {
                         const float temperature = val.UncheckedGet<float>();
+                        if (moonrayLightOptionEnabled(id, sceneDelegate, "physical_temperature")) {
+                            static const TfToken linearRec709("lin_rec709");
+                            GfVec3f tint = colorManagement.toWorkingSpace(
+                                physicalTemperatureRGB(temperature), linearRec709);
+                            // Preserve the signed source until the gamut conversion.
+                            for (int channel = 0; channel < 3; ++channel) {
+                                tint[channel] = std::max(0.0f, tint[channel]);
+                            }
+                            (*attrIt).setColor(GfCompMult(colorManagement.toWorkingSpace(color), tint));
+                            continue;
+                        }
 
                         // This was originally using the function UsdLuxBlackbodyTemperatureAsRgb
                         // to do the conversion.   However there was a noticeable difference in the color
@@ -496,7 +509,7 @@ HdMoonray_Light::syncParams(const SdfPath& id,
                         color[2] *= tempRgb[2];
                     }
                 }
-                color = renderDelegate.colorManagement().toWorkingSpace(color);
+                color = colorManagement.toWorkingSpace(color);
                 (*attrIt).setColor(color);
                 continue;
 

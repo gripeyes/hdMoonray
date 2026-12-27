@@ -4,6 +4,7 @@
 #pragma once
 
 #include "renderSettingsPrim.h"
+#include "renderVar.h"
 
 #include <pxr/imaging/hd/renderPass.h>
 
@@ -59,6 +60,7 @@ private:
 
     void execFromRenderSettingsPrim(const HdMoonray_RenderSettings* rsprim);
     void renderProduct(const pxr::HdRenderSettings::RenderProduct& product);
+    void retireProductOutputs();
 
     void showRenderPass(const pxr::HdRenderPassStateSharedPtr& renderPassState,
                         const pxr::TfTokenVector& renderTags) const;
@@ -67,6 +69,7 @@ private:
     mutable bool mDeferIsConverged = false;
     bool mProductRenderComplete = false; 
     unsigned mRenderSettingsVersion = 0;
+    std::vector<HdMoonray_RenderVar> mProductOutputs;
     std::set<pxr::SdfPath> mBoundAovBuffers;
     bool mShown = false;
 };

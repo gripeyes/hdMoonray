@@ -170,7 +170,7 @@ HdMoonray_RenderVar::setAov(const HdRenderPassAovBinding& aovBinding,
 void
 HdMoonray_RenderVar::setAov(const HdRenderSettings::RenderProduct& product,
                             const HdRenderSettings::RenderProduct::RenderVar& renderVar,
-                            HdMoonray_RenderDelegate* renderDelegate)
+                            size_t outputIndex, HdMoonray_RenderDelegate* renderDelegate)
 {
     HdFormat targetFormat = getFormatForAov(TfToken(renderVar.sourceName), renderVar.sourceType, renderVar.dataType);
     const std::string outputFile = product.name.GetString();
@@ -178,8 +178,9 @@ HdMoonray_RenderVar::setAov(const HdRenderSettings::RenderProduct& product,
                  renderVar.sourceType, 
                  targetFormat,
                  renderVar.namespacedSettings, 
-                 outputFile, 
-                 renderDelegate);
+                 outputFile,
+                 renderDelegate,
+                 "/_outputs/products/" + std::to_string(outputIndex) + "/");
 }
 
 // create mOutput, if needed, and configure it for the given AOV name and settings

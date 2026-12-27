@@ -31,6 +31,34 @@ void require(bool condition, const char* message)
     if (!condition) throw std::runtime_error(message);
 }
 
+void testProductOutputs()
+{
+    HdMoonray_RenderDelegate delegate(new Backend);
+    HdRenderSettings::RenderProduct product;
+    product.name = TfToken("first.exr");
+    HdRenderSettings::RenderProduct::RenderVar var;
+    var.sourceType = HdAovTokens->primvars;
+    var.sourceName = HdAovTokens->instanceId.GetString();
+    HdMoonray_RenderVar first;
+    HdMoonray_RenderVar second;
+    first.setAov(product, var, 0, &delegate);
+    second.setAov(product, var, 1, &delegate);
+    auto* a = first.renderOutput().renderOutput();
+    auto* b = second.renderOutput().renderOutput();
+    require(a && b && a != b, "same-source product variables share a render output");
+    auto* helper = first.extraOutputs(0).renderOutput();
+    require(helper && helper != second.extraOutputs(0).renderOutput(), "product helpers share an output");
+    first.finalize();
+    second.finalize();
+    require(!a->getActive() && !b->getActive() && !helper->getActive(), "finished product left outputs active");
+
+    HdMoonray_RenderVar next;
+    product.name = TfToken("next.exr");
+    next.setAov(product, var, 0, &delegate);
+    require(a->getActive() && a->getFileName() == "next.exr", "next product did not configure its output");
+    require(!b->getActive(), "next product activated a removed variable");
+}
+
 void testAovRemoval()
 {
     auto* backend = new Backend;
@@ -83,6 +111,7 @@ int main()
 {
     try {
         testAovRemoval();
+        testProductOutputs();
         auto* backend = new Backend;
         HdMoonray_RenderDelegate delegate(backend);
         std::unique_ptr<HdRenderIndex> index(HdRenderIndex::New(&delegate, {}));

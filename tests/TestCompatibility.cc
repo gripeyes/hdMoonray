@@ -71,8 +71,9 @@ void testBufferedSceneScale()
     const TfToken stageScale("stageMetersPerUnit");
     const TfToken scaleOverride("moonray:sceneVariable:scene_scale");
     const std::string alias("moonray:sceneVariable_scene_scale");
-    HdMoonray_RenderDelegate delegate(new NullRenderer,
-                                      {{stageScale, VtValue(1.0)}});
+    HdRenderSettingsMap initialSettings;
+    initialSettings[stageScale] = VtValue(1.0);
+    HdMoonray_RenderDelegate delegate(new NullRenderer, initialSettings);
     const auto checkScale = [&](float expected, const char* message) {
         delegate.applySettings();
         const auto& vars = delegate.sceneContext().getSceneVariables();

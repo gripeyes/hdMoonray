@@ -226,14 +226,6 @@ ColorManagement::~ColorManagement() = default;
 
 bool ColorManagement::refreshConfig()
 {
-    const pxr::TfToken requested = mImpl->requestedTarget;
-    return setRenderingColorSpace(requested);
-}
-
-bool ColorManagement::setRenderingColorSpace(const pxr::TfToken& token)
-{
-    // Houdini can replace the active config without changing the target token.
-    // Check at the render settings boundary, never per colour or texture sample.
     const char* path = std::getenv("OCIO");
     bool changed = mImpl->ocioEnvironment != (path ? path : "");
     try {
@@ -241,12 +233,18 @@ bool ColorManagement::setRenderingColorSpace(const pxr::TfToken& token)
     } catch (const OCIO::Exception&) {
         changed |= mImpl->loadError.empty();
     }
-    if (changed) {
-        mImpl.reset(new Impl());
-        if (token.IsEmpty()) return true;
-    } else if (token == mImpl->requestedTarget) {
-        return false;
-    }
+    if (!changed) return false;
+
+    const pxr::TfToken requested = mImpl->requestedTarget;
+    mImpl.reset(new Impl());
+    setRenderingColorSpace(requested);
+    return true;
+}
+
+bool ColorManagement::setRenderingColorSpace(const pxr::TfToken& token)
+{
+    if (token == mImpl->requestedTarget) return false;
+
     mImpl->requestedTarget = token;
     mImpl->unsupportedTarget = false;
 

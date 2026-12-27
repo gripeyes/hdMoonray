@@ -89,14 +89,14 @@ int main()
         auto secondLight = scene.createObject("RectLight", SdfPath("/lights/second"));
         scene.addLight(); // prevent the default dome from entering these sets
         scene.setCategory(firstLight, LightCategory, TfToken());
-        if (!scene.consumeCategoryChanges()) throw std::runtime_error("new light membership not recorded");
-        if (scene.consumeCategoryChanges()) throw std::runtime_error("unchanged categories stayed dirty");
+        if (!scene.consumeAssignmentChanges()) throw std::runtime_error("new light membership not recorded");
+        if (scene.consumeAssignmentChanges()) throw std::runtime_error("unchanged categories stayed dirty");
         const auto* layer = scene.sceneContext().getSceneObject("/DEFAULT/defaultLayer")->asA<rdl2::Layer>();
         for (const MoonrayObject light : {firstLight, secondLight, firstLight}) {
             scene.releaseCategory(firstLight, LightCategory, TfToken());
             scene.releaseCategory(secondLight, LightCategory, TfToken());
             scene.setCategory(light, LightCategory, TfToken());
-            probe.refreshLightAssignments(&samples, delegate);
+            probe.refreshAssignments(&samples, delegate);
             const auto assignment = layer->begin(object->asA<rdl2::Geometry>());
             if (assignment == layer->end(object->asA<rdl2::Geometry>())) {
                 throw std::runtime_error("missing refreshed geometry assignment");
@@ -106,9 +106,9 @@ int main()
                 !lights->contains(light.sceneObjectAs<rdl2::Light>())) {
                 throw std::runtime_error("stale rig light assignment");
             }
-            scene.consumeCategoryChanges();
+            scene.consumeAssignmentChanges();
             scene.setCategory(light, LightCategory, TfToken());
-            if (scene.consumeCategoryChanges()) throw std::runtime_error("duplicate light membership caused update");
+            if (scene.consumeAssignmentChanges()) throw std::runtime_error("duplicate light membership caused update");
         }
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

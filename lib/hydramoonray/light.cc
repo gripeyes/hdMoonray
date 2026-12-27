@@ -65,6 +65,23 @@ canUseMoonRayShapingForType(const pxr::TfToken& type)
            type == pxr::HdPrimTypeTokens->rectLight;
 }
 
+VtValue
+getMoonrayLightParam(const SdfPath& id, HdSceneDelegate* sceneDelegate, const std::string& attrName)
+{
+    VtValue value = sceneDelegate->GetLightParamValue(id, TfToken("moonray:" + attrName));
+    if (value.IsEmpty()) {
+        value = sceneDelegate->GetLightParamValue(id, TfToken("inputs:moonray:" + attrName));
+    }
+    return value;
+}
+
+bool
+moonrayLightOptionEnabled(const SdfPath& id, HdSceneDelegate* sceneDelegate, const std::string& attrName)
+{
+    const VtValue value = getMoonrayLightParam(id, sceneDelegate, attrName);
+    return value.IsHolding<bool>() && value.UncheckedGet<bool>();
+}
+
 }
 
 namespace hdMoonray {
@@ -120,16 +137,10 @@ HdMoonray_Light::rdlClassName(const SdfPath& id,
     const std::string& luxRdlClass(defaultRdlClassName(mType));
     mRectToSpotlight = false;
 
-    // A shaped disk can remain an area emitter. Preserve the existing
-    // implicit SpotLight choice unless the user enables area shaping.
-    bool keepDisk = false;
-    if (mType == HdPrimTypeTokens->diskLight) {
-        VtValue enabled = sceneDelegate->GetLightParamValue(id, TfToken("moonray:use_shaping"));
-        if (enabled.IsEmpty()) {
-            enabled = sceneDelegate->GetLightParamValue(id, TfToken("inputs:moonray:use_shaping"));
-        }
-        keepDisk = enabled.IsHolding<bool>() && enabled.UncheckedGet<bool>();
-    }
+    // Both fixture options preserve the emitter geometry of a shaped light.
+    const bool keepAreaLight = canUseMoonRaySpotLightForType(mType) &&
+        (moonrayLightOptionEnabled(id, sceneDelegate, "use_shaping") ||
+         moonrayLightOptionEnabled(id, sceneDelegate, "use_ies"));
 
     VtValue v = sceneDelegate->GetLightParamValue(id, HdMoonrayTokens->moonray_class);
     if (v.IsHolding<TfToken>()) {
@@ -141,7 +152,7 @@ HdMoonray_Light::rdlClassName(const SdfPath& id,
         if (!isMoonRayLightClass(rdlClassName, renderDelegate)) {
             // if the specified class is invalid, fall back to the default class for the Lux type, with a warning
             if (!luxRdlClass.empty()) {
-                const bool shapedSpot = !keepDisk && isUsdShapedLight(id, sceneDelegate) &&
+                const bool shapedSpot = !keepAreaLight && isUsdShapedLight(id, sceneDelegate) &&
                                         canUseMoonRaySpotLightForType(mType);
                 const std::string& fallbackClass = shapedSpot ? spotLight : luxRdlClass;
                 Logger::warn(id, ".moonray:class: invalid MoonRay light class '", rdlClassName,
@@ -171,7 +182,7 @@ HdMoonray_Light::rdlClassName(const SdfPath& id,
     
     // no moonray:class specified, use the default class for the Lux type
     // Use of the shaping API on a SphereLight or DiskLight causes us to use the RDL SpotLight class
-    if (!keepDisk && isUsdShapedLight(id, sceneDelegate)) {
+    if (!keepAreaLight && isUsdShapedLight(id, sceneDelegate)) {
         if (!canUseMoonRayShapingForType(mType)) {
               Logger::warn(id, ": shaping api may not be compatible with USD light type '", mType.GetString(), "'");
         } else if (canUseMoonRaySpotLightForType(mType)) {
@@ -308,6 +319,8 @@ HdMoonray_Light::syncParams(const SdfPath& id,
                   HdMoonray_RenderDelegate& renderDelegate)
 {
     PrimAccess access(id, HdMoonrayTokens->moonray, sceneDelegate, renderDelegate);
+    const bool useIes = mMoonrayLight.hasAttribute("use_ies") &&
+        moonrayLightOptionEnabled(id, sceneDelegate, "use_ies");
 
     for (auto attrIt = mMoonrayLight.beginAttributes(); attrIt != mMoonrayLight.endAttributes(); ++attrIt) {
         const std::string& attrName = (*attrIt).name();
@@ -338,18 +351,8 @@ HdMoonray_Light::syncParams(const SdfPath& id,
             continue;
         }
 
-        // check if attr is set by "moonray:name" under light container
-        std::string moonrayAttrName = "moonray:" + attrName;
-        VtValue val = sceneDelegate->GetLightParamValue(id, TfToken(moonrayAttrName));
-        if (!val.IsEmpty()) {
-            (*attrIt).setColorManaged(val, &renderDelegate.colorManagement());
-            continue;
-        }
-        // if GetLightParamValue goes away, custom attrs will need to be set by "inputs:moonray:name",
-        // since "moonray:name" will be inaccessible. Then we will use the material container,
-        // but for now support this via GLPV
-        moonrayAttrName = "inputs:moonray:" + attrName;
-        val = sceneDelegate->GetLightParamValue(id, TfToken(moonrayAttrName));
+        // Native attributes can be authored with or without the inputs: prefix.
+        VtValue val = getMoonrayLightParam(id, sceneDelegate, attrName);
         if (!val.IsEmpty()) {
             (*attrIt).setColorManaged(val, &renderDelegate.colorManagement());
             continue;
@@ -378,6 +381,16 @@ HdMoonray_Light::syncParams(const SdfPath& id,
             continue;
         }
 
+        if (attrName == "cone_angle" && mMoonrayLight.className() == "SphereLight") {
+            val = sceneDelegate->GetLightParamValue(id, HdLightTokens->shapingConeAngle);
+            if (val.IsHolding<float>()) {
+                (*attrIt).set(std::clamp(val.UncheckedGet<float>(), 0.0f, 180.0f));
+            } else {
+                (*attrIt).setToDefault();
+            }
+            continue;
+        }
+
         // Find the equivalent Lux attribute
         static const std::map<std::string,TfToken> map = {
             { "color", HdLightTokens->color },
@@ -391,6 +404,9 @@ HdMoonray_Light::syncParams(const SdfPath& id,
             { "texture", HdLightTokens->textureFile },
             { "lens_radius", HdLightTokens->radius },
             { "focus_tint", HdLightTokens->shapingFocusTint },
+            { "ies_file", HdLightTokens->shapingIesFile },
+            { "ies_angle_scale", HdLightTokens->shapingIesAngleScale },
+            { "ies_normalize", HdLightTokens->shapingIesNormalize },
             { "spread", HdLightTokens->shapingConeAngle },
             { "outer_cone_angle", HdLightTokens->shapingConeAngle },
             { "inner_cone_angle", HdLightTokens->shapingConeSoftness }
@@ -398,6 +414,12 @@ HdMoonray_Light::syncParams(const SdfPath& id,
         auto mapIt = map.find(attrName);
         if (mapIt != map.end()) {
             TfToken luxName = mapIt->second;
+            if (!useIes && (luxName == HdLightTokens->shapingIesFile ||
+                            luxName == HdLightTokens->shapingIesAngleScale ||
+                            luxName == HdLightTokens->shapingIesNormalize)) {
+                (*attrIt).setToDefault();
+                continue;
+            }
             if (luxName == HdLightTokens->normalize && mType == HdPrimTypeTokens->distantLight) {
                 // the radiance of a distant light without an angle is only defined by its illuminance
                 val = sceneDelegate->GetLightParamValue(id, HdLightTokens->angle);

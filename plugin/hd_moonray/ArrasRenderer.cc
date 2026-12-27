@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cstring>
 #include <iostream>
+#include <optional>
 
 namespace {
 
@@ -28,9 +29,96 @@ steadySeconds()
     return duration<double>(steady_clock::now().time_since_epoch()).count();
 }
 
+
+// Join retired owners away from delegate destruction. The reaper is itself
+// joined at module shutdown so worker code stays loaded until it exits.
+class LocalThreadReaper
+{
+public:
+    LocalThreadReaper() : mWorker([this] { run(); }) {}
+    ~LocalThreadReaper()
+    {
+        {
+            std::lock_guard<std::mutex> lock(mMutex);
+            mClosing = true;
+        }
+        mAvailable.notify_one();
+        mWorker.join();
+    }
+
+    void retire(std::thread worker)
+    {
+        {
+            std::lock_guard<std::mutex> lock(mMutex);
+            mWorkers.push_back(std::move(worker));
+        }
+        mAvailable.notify_one();
+    }
+
+private:
+    void run()
+    {
+        for (;;) {
+            std::thread worker;
+            {
+                std::unique_lock<std::mutex> lock(mMutex);
+                mAvailable.wait(lock, [&] { return mClosing || !mWorkers.empty(); });
+                if (mWorkers.empty()) return;
+                worker = std::move(mWorkers.front());
+                mWorkers.pop_front();
+            }
+            worker.join();
+        }
+    }
+
+    std::mutex mMutex;
+    std::condition_variable mAvailable;
+    std::deque<std::thread> mWorkers;
+    bool mClosing = false;
+    std::thread mWorker;
+};
+
+LocalThreadReaper& localThreadReaper()
+{
+    static LocalThreadReaper reaper;
+    return reaper;
+}
+
+std::optional<std::string> stoppedReason(const std::string& message)
+{
+    Json::Value root;
+    Json::Reader reader;
+    if (!reader.parse(message, root)) return {};
+    const auto status = root.get("execStatus", Json::Value());
+    if (!status.isString() || (status.asString() != "stopped" && status.asString() != "stopping")) return {};
+    const auto reason = root.get("execStoppedReason", Json::Value());
+    return "Arras session stopped: " + (reason.isString() ? reason.asString() : message);
+}
+
 }
 
 namespace hdMoonray {
+
+struct ArrasRenderer::LocalTransport
+{
+    // Only the lifecycle worker accesses this SDK.
+    std::unique_ptr<arras4::sdk::SDK> sdk;
+
+    void stop()
+    {
+        if (!sdk) return;
+        auto retired = std::move(sdk);
+        // A stopped process must be resumed before Arras can reap it.
+        retired->resume();
+        retired->disconnect();
+    }
+};
+
+struct ArrasRenderer::LocalCallbacks
+{
+    std::mutex mutex;
+    ArrasRenderer* renderer = nullptr;
+};
 
 ArrasRenderer::ArrasRenderer()
 {
@@ -51,26 +139,137 @@ ArrasRenderer::ArrasRenderer()
     resetReceiver();
 }
 
+std::shared_ptr<mcrt_dataio::ClientReceiverFb>
+ArrasRenderer::makeReceiver(ArrasLocalLifecycle::Generation generation)
+{
+    auto receiver = std::make_shared<mcrt_dataio::ClientReceiverFb>();
+    auto transport = mLocalTransport;
+    std::weak_ptr<ArrasLocalLifecycle> owner = mLocalLifecycle;
+    receiver->consoleAutoSetup([this, generation, transport, owner](const arras4::api::MessageContentConstPtr msg) {
+        if (generation) {
+            if (auto local = owner.lock()) {
+                return local->enqueue(generation, [transport, msg] { transport->sdk->sendMessage(msg); });
+            }
+            return false;
+        }
+        mSDK->sendMessage(msg);
+        return true;
+    });
+    receiver->setBeautyDenoiseMode(mCurrentDenoiseMode);
+    receiver->setDenoiseEngine(mCurrentDenoiseEngine);
+    return receiver;
+}
+
 void
 ArrasRenderer::resetReceiver()
 {
     std::lock_guard<std::mutex> guard(mMutex);
-    mFbReceiver.reset(new mcrt_dataio::ClientReceiverFb);
-
-    // Setup ClientReceiver console for debugging purposes. This is no impact on the regular
-    // ClientReceiverFb functionality. See more detail at ClientReceiverFb.h comments.
-    mFbReceiver->consoleAutoSetup([&](const arras4::api::MessageContentConstPtr msg) -> bool {
-            mSDK->sendMessage(msg);
-            return true;
-        });
-
     mCurrentDenoiseMode = mSettings.getDenoiseMode();
-    mFbReceiver->setBeautyDenoiseMode(mCurrentDenoiseMode);
     mCurrentDenoiseEngine = mSettings.getDenoiseEngine();
-    mFbReceiver->setDenoiseEngine(mCurrentDenoiseEngine);
-
-    mReceiverIsLocal = mSettings.isLocalMode();
+    mFbReceiver = makeReceiver(0);
+    mDisplayedGeneration = 0;
     mProgress = -1;
+}
+
+void
+ArrasRenderer::forgetLocalReceiver()
+{
+    std::shared_ptr<mcrt_dataio::ClientReceiverFb> retired;
+    {
+        std::lock_guard<std::mutex> guard(mMutex);
+        mLocalReceiverGeneration = 0;
+        mLocalFrames.setSession({});
+        mLocalUpdate.abandon();
+        retired = std::move(mLocalReceiving);
+    }
+}
+
+void
+ArrasRenderer::retireLocalTransport()
+{
+    if (!mUsingLocalOwner) return;
+    forgetLocalReceiver();
+    mLocalLifecycle->retire();
+    mUsingLocalOwner = false;
+}
+
+void
+ArrasRenderer::requestLocalStart(bool resetFailureCount)
+{
+    using Lifecycle = ArrasLocalLifecycle;
+    if (resetFailureCount) mFailedConnects = 0;
+    if (mFailedConnects > mSettings.getMaxConnectRetries()) {
+        mFailed = true;
+        mUpdateActive = false;
+        return;
+    }
+    if (!mUsingLocalOwner && mSessionActive) disconnect();
+    if (!mLocalLifecycle) {
+        auto transport = mLocalTransport = std::make_shared<LocalTransport>();
+        mLocalCallbacks = std::make_shared<LocalCallbacks>();
+        mLocalCallbacks->renderer = this;
+        auto& reaper = localThreadReaper();
+        mLocalLifecycle = std::make_shared<Lifecycle>(
+            [transport] { transport->stop(); },
+            [transport](bool paused) {
+                if (paused) transport->sdk->pause();
+                else transport->sdk->resume();
+            },
+            [&reaper](std::thread worker) { reaper.retire(std::move(worker)); });
+    }
+
+    auto definition = mSettings.getSessionDefinition();
+    auto options = mSettings.getSessionOptions();
+    forgetLocalReceiver();
+    mUsingLocalOwner = true;
+    ++mFailedConnects;
+    mFailed = false;
+    mFrameComplete = false;
+    mUpdateActive = true;
+    mFirstMessageSent = false;
+    setStatusString("Starting local Arras");
+    auto transport = mLocalTransport;
+    std::weak_ptr<Lifecycle> lifecycle = mLocalLifecycle;
+    std::weak_ptr<LocalCallbacks> callbacks = mLocalCallbacks;
+    mLocalLifecycle->requestStart(
+        [transport, lifecycle, callbacks, definition = std::move(definition),
+         options = std::move(options)](Lifecycle::Generation generation) {
+            transport->sdk = std::make_unique<arras4::sdk::SDK>();
+            auto& sdk = *transport->sdk;
+            sdk.setAsyncSend();
+            sdk.setMessageHandler([callbacks, generation](const arras4::api::Message& msg) {
+                if (auto lease = callbacks.lock()) {
+                    std::lock_guard<std::mutex> lock(lease->mutex);
+                    if (lease->renderer) lease->renderer->messageHandler(msg, generation);
+                }
+            });
+            sdk.setExceptionCallback([lifecycle, generation](const std::exception& e) {
+                if (auto owner = lifecycle.lock()) {
+                    owner->postFailure(generation, std::string("Arras connection lost: ") + e.what());
+                }
+            });
+            sdk.setStatusHandler([lifecycle, generation](const std::string& msg) {
+                if (const auto reason = stoppedReason(msg)) {
+                    if (auto owner = lifecycle.lock()) owner->postFailure(generation, *reason);
+                }
+            });
+            return sdk.createSession(definition, "arras:local", options);
+        }, mPaused);
+}
+
+bool
+ArrasRenderer::prepareLocalReceiver(const ArrasLocalLifecycle::Status& status)
+{
+    using Phase = ArrasLocalLifecycle::Phase;
+    if (status.phase != Phase::Ready && status.phase != Phase::Updating) return false;
+    std::lock_guard<std::mutex> guard(mMutex);
+    if (mLocalReceiverGeneration != status.generation) {
+        mLocalReceiving = makeReceiver(status.generation);
+        mLocalReceiverGeneration = status.generation;
+        mLocalFrames.setSession(status.session);
+        setStatusString("Connected");
+    }
+    return true;
 }
 
 void
@@ -109,19 +308,32 @@ ArrasRenderer::applySettings(const RenderSettings& settings)
         if (mFbReceiver) {
             mFbReceiver->setBeautyDenoiseMode(mCurrentDenoiseMode);
         }
+        if (mLocalReceiving && mLocalReceiving != mFbReceiver) {
+            mLocalReceiving->setBeautyDenoiseMode(mCurrentDenoiseMode);
+        }
     }
     if (mCurrentDenoiseEngine != mSettings.getDenoiseEngine()) {
         mCurrentDenoiseEngine = mSettings.getDenoiseEngine();
         if (mFbReceiver) {
             mFbReceiver->setDenoiseEngine(mCurrentDenoiseEngine);
         }
+        if (mLocalReceiving && mLocalReceiving != mFbReceiver) {
+            mLocalReceiving->setDenoiseEngine(mCurrentDenoiseEngine);
+        }
     }
 }
 void
 ArrasRenderer::invalidateAllTextureResources()
 {
-    if (mSDK) {
-        auto p{mcrt::RenderMessages::createInvalidateResourcesMessage({"*"})};
+    auto p = mcrt::RenderMessages::createInvalidateResourcesMessage({"*"});
+    if (mSettings.isLocalMode()) {
+        if (mUsingLocalOwner) {
+            auto transport = mLocalTransport;
+            auto generation = mLocalLifecycle->status().generation;
+            mLocalLifecycle->enqueue(generation, [transport, p] { transport->sdk->sendMessage(p); });
+        }
+        forceUpdate();
+    } else if (mSDK) {
         try {
             mSDK->sendMessage(p);
             forceUpdate();
@@ -135,15 +347,29 @@ ArrasRenderer::invalidateAllTextureResources()
 void
 ArrasRenderer::restartRenderer()
 {
-    connect(true);
+    if (mSettings.isLocalMode()) {
+        requestLocalStart(true);
+        mSettings.clearReconnectRequired();
+    } else {
+        retireLocalTransport();
+        connect(true);
+    }
 }
 
 ArrasRenderer::~ArrasRenderer()
 { 
-    // Stop the message thread and drop the callbacks before destroying anything
-    // they use, including the mutexes. (MOONRAY-5403)
-    disconnect();
+    // Fence a callback already inside the renderer, then leave SDK shutdown
+    // to the local owner. No renderer callback can start after detachment.
+    if (mLocalCallbacks) {
+        std::lock_guard<std::mutex> lock(mLocalCallbacks->mutex);
+        mLocalCallbacks->renderer = nullptr;
+    }
+    mLocalLifecycle.reset();
+
+    // Remote teardown retains its existing synchronous behavior.
+    if (mSessionActive || mConnected) disconnect();
     mSDK.reset();
+    mLocalReceiving.reset();
     mFbReceiver.reset();
     delete mSceneContext;
 }
@@ -217,13 +443,20 @@ ArrasRenderer::connect(bool resetFailureCount)
 }
 
 void
-ArrasRenderer::messageHandler(const arras4::api::Message& msg)
+ArrasRenderer::messageHandler(const arras4::api::Message& msg,
+                              ArrasLocalLifecycle::Generation generation)
 {
+    std::shared_ptr<mcrt_dataio::ClientReceiverFb> retiredDisplay;
     std::unique_lock<std::mutex> guard(mMutex);
 
-    // don't try to process messages while destructing
-    // (MOONRAY-5403)
-    if (!mFbReceiver) return;
+    if (generation && generation != mLocalReceiverGeneration) {
+        guard.unlock();
+        // Admission rejects credits for an obsolete generation.
+        if (msg.classId() == mcrt::ProgressiveFrame::ID) acknowledgeProgressiveFrame(generation);
+        return;
+    }
+    const auto& receiver = generation ? mLocalReceiving : mFbReceiver;
+    if (!receiver) return;
 
     if (msg.classId() == mcrt::ProgressiveFrame::ID) {
 
@@ -240,7 +473,7 @@ ArrasRenderer::messageHandler(const arras4::api::Message& msg)
 
         const bool hasImage = !(frameMsg->getProgress() < 0.0f);
         const auto revision = frameMsg->mHeader.mFrameId;
-        if (mReceiverIsLocal) {
+        if (generation) {
             // Arras stamps the computation's address onto the wire envelope.
             const auto from = msg.get(arras4::api::MessageData::from);
             const auto& sessionId = from["session"];
@@ -248,25 +481,25 @@ ArrasRenderer::messageHandler(const arras4::api::Message& msg)
             if (!mLocalFrames.accepts(session, hasImage, frameMsg->getStatus() == mcrt::BaseFrame::STARTED,
                                       revision, frameMsg->mSnapshotId, mLatestUpdateFrameId)) {
                 guard.unlock();
-                acknowledgeProgressiveFrame();
+                acknowledgeProgressiveFrame(generation);
                 return;
             }
         }
 
         try {
-            if (!mFbReceiver->decodeProgressiveFrame(*frameMsg, true, []() {})) {
-                fail("The frame receiver rejected a rendered frame");
+            if (!receiver->decodeProgressiveFrame(*frameMsg, true, []() {})) {
+                reportConnectionFailure(generation, "The frame receiver rejected a rendered frame");
                 return;
             }
         } catch (const std::exception& e) {
             // An exception leaving this function would terminate the application
-            fail(std::string("Could not decode a rendered frame: ") + e.what());
+            reportConnectionFailure(generation, std::string("Could not decode a rendered frame: ") + e.what());
             return;
         }
 
-        if (mReceiverIsLocal && hasImage) {
+        if (generation && hasImage) {
             mLocalFrames.published(revision, frameMsg->mSnapshotId);
-            if (mLocalUpdate.needsPicture(revision) &&
+            if ((mDisplayedGeneration != generation || mLocalUpdate.needsPicture(revision)) &&
                 std::any_of(frameMsg->mBuffers.begin(), frameMsg->mBuffers.end(),
                             [](const mcrt::BaseFrame::DataBuffer& buffer) {
                                 return buffer.mDataLength && buffer.mName &&
@@ -274,49 +507,67 @@ ArrasRenderer::messageHandler(const arras4::api::Message& msg)
                                                 scene_rdl2::grid_util::ProgressiveFrameBufferName::Beauty) == 0;
                             })) {
                 mLocalUpdate.receivedPicture(revision);
+                // Keep the old display while the replacement has only stats.
+                if (mDisplayedGeneration != generation) {
+                    retiredDisplay = std::exchange(mFbReceiver, receiver);
+                    mDisplayedGeneration = generation;
+                }
             }
         }
+        if (generation && mDisplayedGeneration != generation) {
+            updateStatusString(receiver->getBackendStat(), receiver->getRenderPrepProgress());
+            guard.unlock();
+            acknowledgeProgressiveFrame(generation);
+            return;
+        }
+
+        if (generation && hasImage) ++mLocalDisplayActivity;
 
         // update progress. This may be -1.0 if mFbReceiver has received no images at all.
         // After the first received image, it should remain >= 0.0
-        mProgress = mFbReceiver->getProgress();
+        mProgress = receiver->getProgress();
 
         // Determine whether the received frame is a result of the latest RDLMessage update
         // we sent out. (Latency means it is possible to receive a frame from an older RDLMessage;
         // we don't want to incorrectly think that this completes the most recent update)
         // Frames from older updates will have a frame id (aka sync id) less than the
         // frame id sent with the latest message.
-        const auto frameId = mFbReceiver->getFrameId();
-        const bool fromLatestUpdate = mReceiverIsLocal ? frameId == mLatestUpdateFrameId
+        const auto frameId = receiver->getFrameId();
+        const bool fromLatestUpdate = generation ? frameId == mLatestUpdateFrameId
                                                        : frameId >= mLatestUpdateFrameId;
 
         // update elapsed seconds
         if (fromLatestUpdate) {
-            const float elapsed = mFbReceiver->getElapsedSecFromStart();
+            const float elapsed = receiver->getElapsedSecFromStart();
             mElapsedSeconds = elapsed;
             mElapsedBase = steadySeconds() - elapsed;
         }
 
         // does this message complete a frame?
-        bool completesFrame = mFbReceiver->getStatus() == mcrt::BaseFrame::FINISHED;
+        bool completesFrame = receiver->getStatus() == mcrt::BaseFrame::FINISHED;
 
         // latest update is completely rendered if the message completes the frame and is
         // a result of the latest update
         mFrameComplete = completesFrame && fromLatestUpdate;
 
-        updateStatusString(mFbReceiver->getBackendStat(), mFbReceiver->getRenderPrepProgress());
+        updateStatusString(receiver->getBackendStat(), receiver->getRenderPrepProgress());
 
         // Queue the acknowledgement after releasing the receiver state lock.
         guard.unlock();
-        acknowledgeProgressiveFrame();
+        acknowledgeProgressiveFrame(generation);
     }
 }
 
 void
-ArrasRenderer::acknowledgeProgressiveFrame()
+ArrasRenderer::acknowledgeProgressiveFrame(ArrasLocalLifecycle::Generation generation)
 {
     mcrt::CreditUpdate::Ptr creditMsg = std::make_shared<mcrt::CreditUpdate>();
     creditMsg->value() = 1;
+    if (generation) {
+        auto transport = mLocalTransport;
+        mLocalLifecycle->enqueue(generation, [transport, creditMsg] { transport->sdk->sendMessage(creditMsg); });
+        return;
+    }
     try {
         mSDK->sendMessage(creditMsg);
     } catch (const std::exception& ex) {
@@ -362,7 +613,8 @@ ArrasRenderer::pause()
 {
     if (not mPaused) {
         mPaused = true;
-        mSDK->pause();
+        if (mUsingLocalOwner) mLocalLifecycle->setPaused(true);
+        else if (!mSettings.isLocalMode()) mSDK->pause();
     }
 }
 
@@ -371,7 +623,8 @@ ArrasRenderer::resume()
 {
     if (mPaused) {
         mPaused = false;
-        mSDK->resume();
+        if (mUsingLocalOwner) mLocalLifecycle->setPaused(false);
+        else if (!mSettings.isLocalMode()) mSDK->resume();
     }
 }
 
@@ -399,27 +652,18 @@ ArrasRenderer::exceptionHandler(const std::exception& e)
 void
 ArrasRenderer::statusHandler(const std::string& msg)
 {
-    if (!mSessionActive) return; // expected while disconnecting
-
-    // status message should be JSON
-    Json::Value root;
-    Json::Reader reader;
-    if (reader.parse(msg, root)) {
-        Json::Value execStatus = root.get("execStatus", Json::Value());
-        if (execStatus.isString()) {
-            std::string status = execStatus.asString();
-            if (status == "stopped" || status == "stopping") {
-                Json::Value stopReason = root.get("execStoppedReason", Json::Value());
-                fail("Arras session stopped: " +
-                     (stopReason.isString() ? stopReason.asString() : msg));
-                return;
-            }
-        }
-    }
-    // all other messages are dumped to error
-    Logger::error("Arras status: " + msg);
+    if (!mSessionActive) return;
+    if (const auto reason = stoppedReason(msg)) fail(*reason);
+    else Logger::error("Arras status: " + msg);
 }
 
+void
+ArrasRenderer::reportConnectionFailure(ArrasLocalLifecycle::Generation generation,
+                                       const std::string& reason)
+{
+    if (generation) mLocalLifecycle->postFailure(generation, reason);
+    else fail(reason);
+}
 
 bool
 ArrasRenderer::allocate(MoonrayOutput, PixelData& pd, const PixelSize& request)
@@ -444,7 +688,7 @@ ArrasRenderer::resolve(MoonrayOutput output, PixelData& pd, bool forceUpdate)
     if (mProgress < 0) return false;
 
     // see if no change since last time
-    unsigned n = mFbReceiver->getFbActivityCounter();
+    unsigned n = mDisplayedGeneration ? mLocalDisplayActivity : mFbReceiver->getFbActivityCounter();
     if (!forceUpdate && n == pd.filmActivity) return false;
     pd.filmActivity = n;
 
@@ -461,7 +705,11 @@ ArrasRenderer::resolve(MoonrayOutput output, PixelData& pd, bool forceUpdate)
     if (copied && pd.mData && pd.mWidth && pd.mHeight) {
         // Any output copied for the pane can show this revision, including an
         // AOV-only pane. Any pending scene edits stay dirty for the next pass.
-        mLocalUpdate.publishedPicture(mFbReceiver->getFrameId());
+        if (mDisplayedGeneration && mDisplayedGeneration == mLocalReceiverGeneration &&
+            mFbReceiver->getFrameId() == mLatestUpdateFrameId) {
+            mLocalUpdate.publishedPicture(mFbReceiver->getFrameId());
+            mLocalLifecycle->picturePublished(mDisplayedGeneration);
+        }
     }
     return true;
 }
@@ -502,18 +750,34 @@ ArrasRenderer::beginUpdate()
 void
 ArrasRenderer::endUpdate()
 {
-    // ignore successive endUpdates() with no beginUpdate() between...
+    using Lifecycle = ArrasLocalLifecycle;
+    using Phase = Lifecycle::Phase;
+    const bool local = mSettings.isLocalMode();
+    auto status = mUsingLocalOwner ? mLocalLifecycle->status() : Lifecycle::Status{};
+    if (mUsingLocalOwner && status.phase == Phase::Failed && !mFailed) {
+        setStatusString(status.error);
+        mFailed = true;
+    }
     if (!mUpdateActive || mPaused) return;
 
-    // connect() must be called without holding mMutex : see disconnect()
-    if (not mConnected || mSettings.getReconnectRequired()) {
-        connect(mSettings.getReconnectRequired());
-        mSettings.clearReconnectRequired();
+    const bool reconnect = mSettings.getReconnectRequired();
+    if (local) {
+        if (!mUsingLocalOwner || reconnect || status.phase == Phase::Failed || status.phase == Phase::Stopped) {
+            requestLocalStart(reconnect);
+            mSettings.clearReconnectRequired();
+            return;
+        }
+        if (!prepareLocalReceiver(status)) return;
+    } else {
+        retireLocalTransport();
+        if (!mConnected || reconnect) {
+            connect(reconnect);
+            mSettings.clearReconnectRequired();
+        }
+        if (!mConnected || !mSDK->isEngineReady()) return;
     }
 
-    if (!mConnected || !mSDK->isEngineReady()) return;
-
-    const bool coalesce = isHoudini() && mReceiverIsLocal;
+    const bool coalesce = local && isHoudini();
     if (coalesce) {
         std::lock_guard<std::mutex> guard(mMutex);
         if (mLocalUpdate.waitingForPublication()) return;
@@ -547,7 +811,7 @@ ArrasRenderer::endUpdate()
         // Set the frame id (aka sync id) so that we can tell when we
         // start receiving frames associated with this update
         rdlMsg->mSyncId = ++mLatestUpdateFrameId;
-        if (mReceiverIsLocal) mLocalFrames.submitted(rdlMsg->mSyncId);
+        if (local) mLocalFrames.submitted(rdlMsg->mSyncId);
         // A frame can come back as soon as the SDK sender dequeues the update.
         if (coalesce) {
             mLocalUpdate.reserve(rdlMsg->mSyncId);
@@ -559,22 +823,28 @@ ArrasRenderer::endUpdate()
         mElapsedBase = steadySeconds();
     }
 
-    // Queue the render data in the same outgoing stream as frame credits.
-    // The SDK reports asynchronous transport errors through exceptionHandler.
-    try {
-        mSDK->sendMessage(rdlMsg);
-        mFailedConnects = 0;
-    } catch (std::exception& ex) {
-        hdmLogArras("sendUpdateFailed");
-        fail(std::string("RDL message send failed: ") + ex.what());
-        if (!coalesce) {
+    if (local) {
+        // The generation mailbox owns this immutable snapshot after admission.
+        // If later SDK enqueue fails, the replacement receives the full scene.
+        auto transport = mLocalTransport;
+        if (!mLocalLifecycle->enqueue(status.generation,
+                                      [transport, rdlMsg] { transport->sdk->sendMessage(rdlMsg); }, true)) {
+            std::lock_guard<std::mutex> guard(mMutex);
+            mLocalUpdate.abandon();
+            return;
+        }
+    } else {
+        try {
+            mSDK->sendMessage(rdlMsg);
+        } catch (const std::exception& ex) {
+            hdmLogArras("sendUpdateFailed");
+            fail(std::string("RDL message send failed: ") + ex.what());
             mSendEmptyUpdate = false;
             mUpdateActive = false;
+            return;
         }
-        // Keep local viewport changes dirty. Reconnect will discard the old
-        // flight and enqueue the full authoritative scene.
-        return;
     }
+    mFailedConnects = 0;
     mSendEmptyUpdate = false;
     mFirstMessageSent = true; // we've now sent the first message
 

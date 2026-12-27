@@ -6,6 +6,7 @@
 #include "ArrasSettings.h"
 #include "ArrasFramePolicy.h"
 #include "ArrasUpdateSlot.h"
+#include "ArrasLocalLifecycle.h"
 
 #include <hydramoonray/Renderer.h>
 
@@ -63,10 +64,17 @@ private:
 
     // Replace the frame receiver, applying the current denoise settings to it
     void resetReceiver();
+    std::shared_ptr<mcrt_dataio::ClientReceiverFb> makeReceiver(ArrasLocalLifecycle::Generation generation);
+    void requestLocalStart(bool resetFailureCount);
+    void retireLocalTransport();
+    void forgetLocalReceiver();
+    bool prepareLocalReceiver(const ArrasLocalLifecycle::Status& status);
+    void reportConnectionFailure(ArrasLocalLifecycle::Generation generation, const std::string& reason);
 
      // Called when messages are received from the renderer
-    void messageHandler(const arras4::api::Message& msg);
-    void acknowledgeProgressiveFrame();
+    void messageHandler(const arras4::api::Message& msg,
+                        ArrasLocalLifecycle::Generation generation = 0);
+    void acknowledgeProgressiveFrame(ArrasLocalLifecycle::Generation generation);
 
     // Report that no more images will come from the current session. Any thread.
     void fail(const std::string& reason);
@@ -81,6 +89,16 @@ private:
     
     std::unique_ptr<arras4::sdk::SDK> mSDK;
     std::shared_ptr<mcrt_dataio::ClientReceiverFb> mFbReceiver;
+    std::shared_ptr<mcrt_dataio::ClientReceiverFb> mLocalReceiving;
+    ArrasLocalLifecycle::Generation mLocalReceiverGeneration = 0; // mMutex
+    ArrasLocalLifecycle::Generation mDisplayedGeneration = 0; // mMutex
+    unsigned mLocalDisplayActivity = 0; // Monotonic across receiver replacement, mMutex.
+    struct LocalTransport;
+    struct LocalCallbacks;
+    std::shared_ptr<LocalTransport> mLocalTransport;
+    std::shared_ptr<LocalCallbacks> mLocalCallbacks;
+    std::shared_ptr<ArrasLocalLifecycle> mLocalLifecycle;
+    bool mUsingLocalOwner = false; // Scene-owner thread only.
 
     // true indicates that the SceneContext may have changed,
     // so we should generate a delta on the next endUpdate() and
@@ -124,7 +142,6 @@ private:
     // receive an incoming image we know if the update was applied prior
     // to generation of the image
     uint32_t mLatestUpdateFrameId{0};
-    bool mReceiverIsLocal{true};
     ArrasFramePolicy mLocalFrames; // Protected by mMutex with the receiver.
     ArrasUpdateSlot mLocalUpdate;  // Protected by mMutex with the receiver.
 

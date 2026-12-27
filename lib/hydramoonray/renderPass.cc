@@ -57,11 +57,11 @@ HdMoonray_RenderPass::showRenderPass(const HdRenderPassStateSharedPtr& renderPas
                                      const TfTokenVector& renderTags) const
 {
     std::cout << "Executing RenderPass" << std::endl;
-    std::cout << "  Camera: " << renderPassState->GetCamera()->GetId() << std::endl;
+    std::cout << "  Camera: " << (renderPassState->GetCamera() ? renderPassState->GetCamera()->GetId() : SdfPath()) << std::endl;
     std::cout << "  AOVs: " << std::endl;
     const HdRenderPassAovBindingVector& aovBindings = renderPassState->GetAovBindings();
     for (const HdRenderPassAovBinding& aovBinding : aovBindings) {
-        std::cout << "    " << aovBinding.aovName << " -> " << aovBinding.renderBuffer->GetId() << std::endl;
+        std::cout << "    " << aovBinding.aovName << " -> " << (aovBinding.renderBuffer ? aovBinding.renderBuffer->GetId() : aovBinding.renderBufferId) << std::endl;
         std::cout << "     ";
         for (const auto& entry : aovBinding.aovSettings) {
             std::cout << entry.first << "=" << entry.second << " ";

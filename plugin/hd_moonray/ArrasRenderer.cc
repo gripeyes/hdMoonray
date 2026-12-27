@@ -422,7 +422,10 @@ ArrasRenderer::resolve(MoonrayOutput output, PixelData& pd, bool forceUpdate)
         pd.mChannels = 4;
         const auto frameId = mFbReceiver->getFrameId();
         if (frameId == mLatestUpdateFrameId && frameId != mLastLoggedBeautyFrameId) {
-            hdmLogViewportFilm(frameId);
+            if (std::getenv("HDM_LOG_FILE")) {
+                hdmLogArras("viewportFilm " + std::to_string(frameId) + " " +
+                            std::to_string(steadySeconds()));
+            }
             mLastLoggedBeautyFrameId = frameId;
         }
     } else {

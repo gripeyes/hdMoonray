@@ -47,6 +47,7 @@ public:
         return primId == instancedLight ? instancer : SdfPath();
     }
 
+    SdfPathVector GetInstancerPrototypes(const SdfPath&) override { return {instancedLight}; }
     VtIntArray GetInstanceIndices(const SdfPath&, const SdfPath&) override { return indices; }
     GfMatrix4d GetInstancerTransform(const SdfPath&) override { return GfMatrix4d(1.0); }
 

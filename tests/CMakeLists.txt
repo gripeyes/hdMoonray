@@ -1,3 +1,12 @@
+add_executable(hdmoonray_layer_edits_test TestLayerEdits.cc)
+target_link_libraries(hdmoonray_layer_edits_test PRIVATE hydramoonray)
+HdMoonray_cxx_compile_features(hdmoonray_layer_edits_test)
+HdMoonray_cxx_compile_definitions(hdmoonray_layer_edits_test)
+add_test(NAME hdmoonray_layer_edits COMMAND hdmoonray_layer_edits_test)
+set_tests_properties(hdmoonray_layer_edits PROPERTIES
+    LABELS "unit"
+    ENVIRONMENT "RDL2_DSO_PATH=${CMAKE_INSTALL_PREFIX}/rdl2dso.proxy:${CMAKE_INSTALL_PREFIX}/rdl2dso")
+
 add_executable(hdmoonray_primvar_sampling_test TestPrimvarSampling.cc)
 target_link_libraries(hdmoonray_primvar_sampling_test PRIVATE hydramoonray)
 HdMoonray_cxx_compile_features(hdmoonray_primvar_sampling_test)

@@ -177,6 +177,7 @@ HdMoonray_RenderPass::execFromRenderPassState(const HdRenderPassStateSharedPtr& 
     
 
     // AOV bindings
+    std::set<SdfPath> boundBufferIds;
     const HdRenderPassAovBindingVector& aovBindings = renderPassState->GetAovBindings();
     for (const HdRenderPassAovBinding& aovBinding : aovBindings) {
         HdBprim* prim = aovBinding.renderBuffer;
@@ -185,8 +186,10 @@ HdMoonray_RenderPass::execFromRenderPassState(const HdRenderPassStateSharedPtr& 
         }
         if (auto* buffer = dynamic_cast<HdMoonray_RenderBuffer*>(prim)) {
             buffer->bind(aovBinding, camera);
+            boundBufferIds.insert(buffer->GetId());
         }
     }
+    retireRemovedAovBindings(std::move(boundBufferIds));
 
     if (mRenderDelegate.renderer().isUpdateActive()) {      
         mDeferIsConverged = false;
@@ -204,6 +207,20 @@ HdMoonray_RenderPass::execFromRenderPassState(const HdRenderPassStateSharedPtr& 
                                    true); // skip defaults
         }
     }
+}
+
+void
+HdMoonray_RenderPass::retireRemovedAovBindings(std::set<SdfPath> currentBufferIds)
+{
+    for (const SdfPath& id : mBoundAovBuffers) {
+        if (currentBufferIds.count(id)) continue;
+        // A Bprim may already have been deleted, in which case Finalize retired its outputs.
+        if (auto* buffer = dynamic_cast<HdMoonray_RenderBuffer*>(
+                GetRenderIndex()->GetBprim(HdPrimTypeTokens->renderBuffer, id))) {
+            buffer->unbind();
+        }
+    }
+    mBoundAovBuffers = std::move(currentBufferIds);
 }
 
 // Execute a render described by a RenderSettings prim. Used for batch rendering.
@@ -375,6 +392,8 @@ HdMoonray_RenderPass::_Execute(const HdRenderPassStateSharedPtr& renderPassState
         execFromRenderPassState(renderPassState, renderTags, sceneIndex);
         return;
     }
+
+    retireRemovedAovBindings({});
 
     // Offline product renders are one-shot, but any scene or RenderSettings
     // change must clear completion so Hydra can execute the updated product.

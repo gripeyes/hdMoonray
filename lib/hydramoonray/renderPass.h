@@ -7,6 +7,8 @@
 
 #include <pxr/imaging/hd/renderPass.h>
 
+#include <set>
+
 namespace hdMoonray {
 
 // Select the Hydra buffer path whenever the client owns AOV buffers. Active
@@ -47,6 +49,7 @@ protected:
 private:
     // update the geometry if the lights, shaders or fields it uses were replaced
     void refreshGeometry();
+    void retireRemovedAovBindings(std::set<pxr::SdfPath> currentBufferIds);
 
     void setupSceneVars(HdMoonray_Camera* camera,
                         int imageWidth, int imageHeight);
@@ -64,6 +67,7 @@ private:
     mutable bool mDeferIsConverged = false;
     bool mProductRenderComplete = false; 
     unsigned mRenderSettingsVersion = 0;
+    std::set<pxr::SdfPath> mBoundAovBuffers;
     bool mShown = false;
 };
 

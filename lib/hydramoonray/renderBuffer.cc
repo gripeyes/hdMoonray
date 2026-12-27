@@ -90,10 +90,7 @@ HdMoonray_RenderBuffer::bind(const HdRenderPassAovBinding& aovBinding, const HdM
 
     if (bound()) {
         if (mAovName == aovBinding.aovName && mAovSettings == aovBinding.aovSettings) return;
-        mRenderDelegate->scene().beginUpdate();
-        mRenderVar.finalize();
-        mRenderVar = HdMoonray_RenderVar();
-        mPixelData.filmActivity = ~0u;
+        unbind();
     }
     mAovName = aovBinding.aovName;
     mAovSettings = aovBinding.aovSettings;
@@ -104,6 +101,22 @@ HdMoonray_RenderBuffer::bind(const HdRenderPassAovBinding& aovBinding, const HdM
     mRenderVar.setAov(aovBinding, mRenderDelegate, GetId());
 
     hdmLogRenderBuffer("EndBind", GetId());
+}
+
+void
+HdMoonray_RenderBuffer::unbind()
+{
+    if (!mBound) return;
+
+    if (mRenderVar.renderOutput().isValid()) {
+        mRenderDelegate->scene().beginUpdate();
+        mRenderVar.finalize();
+    }
+    mRenderVar = HdMoonray_RenderVar();
+    mAovName = TfToken();
+    mAovSettings.clear();
+    mBound = false;
+    mPixelData.filmActivity = ~0u;
 }
 
 bool
@@ -252,8 +265,8 @@ HdMoonray_RenderBuffer::Finalize(HdRenderParam* renderParam)
 {
 
     hdmLogRenderBuffer("Finalize", GetId());
-    mRenderVar.finalize();
     HdRenderBuffer::Finalize(renderParam);
+    unbind();
     hdmLogRenderBuffer("EndFinalize", GetId());
 }
 

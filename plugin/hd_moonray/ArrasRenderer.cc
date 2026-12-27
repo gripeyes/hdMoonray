@@ -22,6 +22,14 @@
 #include <iostream>
 #include <optional>
 
+#ifdef __APPLE__
+#include <array>
+#include <libproc.h>
+#include <mach/mach_time.h>
+#include <string_view>
+#include <unistd.h>
+#endif
+
 namespace {
 
 double
@@ -84,6 +92,32 @@ LocalThreadReaper& localThreadReaper()
 {
     static LocalThreadReaper reaper;
     return reaper;
+}
+
+// CPU time used by this application's local render processes. With several
+// viewports, one busy worker can delay the recovery of another.
+std::optional<double> localWorkerCpuSeconds()
+{
+#ifdef __APPLE__
+    std::array<pid_t, 256> children{};
+    // The result is a number of processes, not bytes.
+    const int count = proc_listchildpids(getpid(), children.data(), sizeof(children));
+    mach_timebase_info_data_t ticks{};
+    if (count <= 0 || mach_timebase_info(&ticks) != KERN_SUCCESS || !ticks.denom) return {};
+    std::optional<double> total;
+    for (int i = 0; i < std::min<int>(count, children.size()); ++i) {
+        std::array<char, PROC_PIDPATHINFO_MAXSIZE> name{};
+        if (proc_name(children[i], name.data(), name.size()) <= 0 ||
+            std::string_view(name.data()) != "execComp") continue;
+        rusage_info_v2 usage{};
+        if (proc_pid_rusage(children[i], RUSAGE_INFO_V2, reinterpret_cast<rusage_info_t*>(&usage)) != 0) continue;
+        total = total.value_or(0.0) +
+            static_cast<double>(usage.ri_user_time + usage.ri_system_time) * ticks.numer / ticks.denom * 1e-9;
+    }
+    return total;
+#else
+    return {};
+#endif
 }
 
 std::optional<std::string> stoppedReason(const std::string& message)
@@ -227,7 +261,8 @@ ArrasRenderer::requestLocalStart()
                 if (paused) transport->sdk->pause();
                 else transport->sdk->resume();
             },
-            [&reaper](std::thread worker) { reaper.retire(std::move(worker)); }));
+            [&reaper](std::thread worker) { reaper.retire(std::move(worker)); },
+            localWorkerCpuSeconds));
     }
 
     auto definition = mSettings.getSessionDefinition();
@@ -245,6 +280,10 @@ ArrasRenderer::requestLocalStart()
     ArrasRecoveryPolicy::Config recovery;
     if (isHoudini()) {
         recovery.retries = std::max(0, mSettings.getMaxConnectRetries());
+#ifdef __APPLE__
+        // Busy workers are recognized by their CPU use, so an idle one can be replaced sooner.
+        recovery.prepTimeout = recovery.renderTimeout = std::chrono::seconds(60);
+#endif
         if (const char* setting = std::getenv("HDMOONRAY_LOCAL_WATCHDOG_SECONDS")) {
             int seconds = 0;
             const char* end = setting + std::strlen(setting);
@@ -805,6 +844,12 @@ ArrasRenderer::endUpdate()
     }
     const bool reconnect = mSettings.getReconnectRequired();
     if (mUsingLocalOwner && status.phase == Phase::Failed && local && !reconnect) {
+        if (mFailed && mUpdateActive && !mPaused && isHoudini()) {
+            // The failure was already reported, so this is a new edit, which may
+            // have removed its cause. Start again with a full set of retries.
+            requestLocalStart();
+            return;
+        }
         setStatusString(status.error);
         mFailed = true;
         mUpdateActive = false;

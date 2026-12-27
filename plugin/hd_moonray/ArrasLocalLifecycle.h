@@ -26,6 +26,8 @@ public:
     using Start = std::function<std::string(Generation)>;
     using Pause = std::function<void(bool)>;
     using Reap = std::function<void(std::thread)>;
+    // CPU seconds used by the local worker, or empty if unknown.
+    using Activity = std::function<std::optional<double>()>;
 
     enum class Phase { Stopped, Starting, Ready, Updating, Paused, Restarting, Recovering, Failed, Closing };
 
@@ -37,8 +39,8 @@ public:
         bool sceneNeeded = false;
     };
 
-    ArrasLocalLifecycle(Action stop, Pause pause, Reap reap)
-        : mState(std::make_shared<State>(std::move(stop), std::move(pause)))
+    ArrasLocalLifecycle(Action stop, Pause pause, Reap reap, Activity activity = {})
+        : mState(std::make_shared<State>(std::move(stop), std::move(pause), std::move(activity)))
         , mThread([state = mState] { run(state); })
         , mReap(std::move(reap))
     {}
@@ -176,8 +178,8 @@ private:
     };
 
     struct State {
-        State(Action stopAction, Pause pauseAction)
-            : stop(std::move(stopAction)), pause(std::move(pauseAction)) {}
+        State(Action stopAction, Pause pauseAction, Activity activityProbe)
+            : stop(std::move(stopAction)), pause(std::move(pauseAction)), activity(std::move(activityProbe)) {}
 
         std::mutex mutex;
         std::condition_variable available;
@@ -185,6 +187,7 @@ private:
         Status status;
         Action stop;
         Pause pause;
+        Activity activity;
         Start start;
         ArrasRecoveryPolicy recovery;
         std::uint32_t renderRevision = 0;
@@ -285,7 +288,8 @@ private:
                 for (;;) {
                     if (state->closing) break;
                     const auto now = Clock::now();
-                    if (auto watchdog = state->recovery.watchdog(); watchdog && now >= *watchdog) {
+                    if (auto watchdog = state->recovery.watchdog(); watchdog && now >= *watchdog &&
+                        !state->recovery.keepWaiting(now, state->activity ? state->activity() : std::nullopt)) {
                         failLocked(*state, state->status.generation, state->recovery.timeoutReason());
                     }
                     // Drain teardown before starting the replacement even when

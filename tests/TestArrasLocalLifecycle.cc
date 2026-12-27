@@ -66,6 +66,34 @@ void testWatchdogAndBackoff()
             "A healthy published picture resets the next failure's budget");
 }
 
+void testBusyWorkerIsKept()
+{
+    using hdMoonray::ArrasRecoveryPolicy;
+    ArrasRecoveryPolicy policy;
+    const auto now = ArrasRecoveryPolicy::Clock::time_point{};
+    policy.reset({2, 20s, 8s, 250ms, 5s, 60s});
+    policy.submitted(now);
+    require(!policy.keepWaiting(now + 20s, std::nullopt), "Unknown activity keeps the plain timeout");
+
+    require(policy.keepWaiting(now + 20s, 100.0) && policy.watchdog() == now + 25s,
+            "An expired deadline first watches the worker");
+    require(policy.keepWaiting(now + 25s, 104.0) && policy.watchdog() == now + 45s,
+            "A busy worker gets another preparation allowance");
+    require(policy.keepWaiting(now + 45s, 120.0), "The next deadline watches again");
+    require(!policy.keepWaiting(now + 50s, 120.1), "An idle worker is given up");
+
+    policy.submitted(now);
+    require(policy.keepWaiting(now + 20s, 100.0), "Watching starts");
+    policy.progress(now + 22s, 0.5f, -1.0f, false);
+    require(policy.watchdog() == now + 42s, "Progress ends the watch and restores the full allowance");
+    require(policy.keepWaiting(now + 42s, 100.0) && policy.watchdog() == now + 47s,
+            "The earlier sample is not reused after progress");
+
+    policy.submitted(now);
+    require(policy.keepWaiting(now + 58s, 100.0), "Watching starts late");
+    require(!policy.keepWaiting(now + 63s, 104.0), "A busy worker without progress is given up at the limit");
+}
+
 void testAutomaticRecovery()
 {
     std::thread retired;
@@ -207,5 +235,6 @@ int main()
     allowClose.set_value();
     retired.join();
     testWatchdogAndBackoff();
+    testBusyWorkerIsKept();
     testAutomaticRecovery();
 }

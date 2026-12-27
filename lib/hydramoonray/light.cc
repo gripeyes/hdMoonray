@@ -373,6 +373,7 @@ HdMoonray_Light::syncParams(const SdfPath& id,
             { "angular_extent", HdLightTokens->angle },
             { "texture", HdLightTokens->textureFile },
             { "lens_radius", HdLightTokens->radius },
+            { "focus_tint", HdLightTokens->shapingFocusTint },
             { "spread", HdLightTokens->shapingConeAngle },
             { "outer_cone_angle", HdLightTokens->shapingConeAngle },
             { "inner_cone_angle", HdLightTokens->shapingConeSoftness }

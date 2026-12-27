@@ -120,7 +120,8 @@ HdMoonray_Procedural::Sync(HdSceneDelegate* sceneDelegate,
     HdMoonray_RenderDelegate& renderDelegate(HdMoonray_RenderDelegate::get(renderParam));
     PrimAccess access(GetId(), HdMoonrayTokens->procedural, sceneDelegate, renderDelegate);
     VtValue classNameValue = access.Get(HdMoonrayTokens->_class);
-    if (!classNameValue.IsHolding<TfToken>()) {
+    if (!classNameValue.IsHolding<TfToken>() || classNameValue.UncheckedGet<TfToken>().IsEmpty()) {
+        resetGeometryObject(renderDelegate);
         Logger::error("No procedural:class specified for ", GetId());
         return;
     }

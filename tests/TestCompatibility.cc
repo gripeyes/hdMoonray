@@ -111,7 +111,9 @@ void testBufferedSceneScale()
     delegate.resetSettingsToDefaults();
     checkScale(1.0f, "reset did not retain the stage units");
     delegate.SetRenderSetting(stageScale, VtValue());
-    checkScale(0.01f, "removed stage units did not restore the RDL default");
+    const auto& schema = delegate.sceneContext().getSceneVariables().getSceneClass();
+    checkScale(schema.getAttribute("scene_scale")->getDefaultValue<float>(),
+               "removed stage units did not restore the RDL default");
 }
 
 void testReservedAttributeMaps()

@@ -6,6 +6,9 @@
 #include <hydramoonray/RenderSettings.h>
 #include <hydramoonray/HdmLog.h>
 
+#include <arras4_log/LocalTrace.h>
+#include <message_api/messageapi_names.h>
+
 #include <scene_rdl2/scene/rdl2/RenderOutput.h>
 #include <scene_rdl2/scene/rdl2/BinaryWriter.h>
 
@@ -17,6 +20,8 @@
 #include <iostream>
 
 namespace {
+
+namespace trace = arras4::log::localTrace;
 
 double
 steadySeconds()
@@ -235,6 +240,14 @@ ArrasRenderer::messageHandler(const arras4::api::Message& msg)
             return;
         }
 
+        if (mReceiverIsLocal && frameMsg->mHeader.mStatus == mcrt::BaseFrame::STARTED &&
+            frameMsg->mHeader.mFrameId == mLatestUpdateFrameId) {
+            if (const char* traceFile = trace::path()) {
+                trace::event(traceFile, "frame_receive", mSDK->sessionId().c_str(),
+                             frameMsg->mHeader.mFrameId, trace::now());
+            }
+        }
+
         try {
             if (!mFbReceiver->decodeProgressiveFrame(*frameMsg, true, []() {})) {
                 fail("The frame receiver rejected a rendered frame");
@@ -426,6 +439,12 @@ ArrasRenderer::resolve(MoonrayOutput output, PixelData& pd, bool forceUpdate)
                 hdmLogArras("viewportFilm " + std::to_string(frameId) + " " +
                             std::to_string(steadySeconds()));
             }
+            if (mReceiverIsLocal) {
+                if (const char* traceFile = trace::path()) {
+                    trace::event(traceFile, "first_beauty", mSDK->sessionId().c_str(),
+                                 frameId, trace::now());
+                }
+            }
             mLastLoggedBeautyFrameId = frameId;
         }
     } else {
@@ -475,6 +494,8 @@ ArrasRenderer::endUpdate()
 {
     // ignore successive endUpdates() with no beginUpdate() between...
     if (!mUpdateActive || mPaused) return;
+    const char* traceFile = mSettings.isLocalMode() ? trace::path() : nullptr;
+    const uint64_t syncDone = traceFile ? trace::now() : 0;
 
     // connect() must be called without holding mMutex : see disconnect()
     if (not mConnected || mSettings.getReconnectRequired()) {
@@ -495,7 +516,9 @@ ArrasRenderer::endUpdate()
 
     // write our data to RDLB and put it in an RDLMessage.
     mcrt::RDLMessage::Ptr rdlMsg = std::make_shared<mcrt::RDLMessage>();
+    const uint64_t serializeBegin = traceFile ? trace::now() : 0;
     writer.toBytes(rdlMsg->mManifest, rdlMsg->mPayload);
+    const uint64_t serializeEnd = traceFile ? trace::now() : 0;
     if (rdlMsg->mPayload.size() == 0) {
         // sending an empty message restarts the render, so don't
         // do it unnecessarily. Send anyway if mSendEmptyUpdate is true
@@ -521,7 +544,22 @@ ArrasRenderer::endUpdate()
     // Queue the render data in the same outgoing stream as frame credits.
     // The SDK reports asynchronous transport errors through exceptionHandler.
     try {
-        mSDK->sendMessage(rdlMsg);
+        if (traceFile) {
+            const char* session = mSDK->sessionId().c_str();
+            trace::event(traceFile, "hydra_sync_done", session, rdlMsg->mSyncId, syncDone);
+            trace::event(traceFile, "serialize_begin", session, rdlMsg->mSyncId, serializeBegin);
+            trace::event(traceFile, "serialize_end", session, rdlMsg->mSyncId, serializeEnd);
+            // The UUID is an application-owned source ID. Its last eight hex
+            // digits keep the local scene sync ID visible on the wire sender.
+            char sourceId[37];
+            std::snprintf(sourceId, sizeof(sourceId), "00000000-0000-4000-8000-4d52%08x",
+                          rdlMsg->mSyncId);
+            arras4::api::Object options;
+            options[arras4::api::MessageOptions::sourceId] = sourceId;
+            mSDK->sendMessage(rdlMsg, options);
+        } else {
+            mSDK->sendMessage(rdlMsg);
+        }
         mFailedConnects = 0;
     } catch (std::exception& ex) {
         hdmLogArras("sendUpdateFailed");

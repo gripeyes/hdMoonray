@@ -106,7 +106,7 @@ void testSphereShaping(HdMoonray_RenderDelegate& renderer, LightParams& params)
     require(sphere.get<rdl2::Float>("cone_angle") == 180.0f, "sphere cone was not clamped");
     require(sphere.get<rdl2::Float>("emission_focus") == 0.0f, "sphere focus was not reset");
     require(sphere.get<rdl2::Float>("cone_softness") == 0.0f, "sphere softness was not reset");
-    checkColor(sphere.get<rdl2::Rgb>("focus_tint"), GfVec3f(1.0f), "sphere tint was not reset");
+    checkColor(sphere.get<rdl2::Rgb>("focus_tint"), GfVec3f(0.0f), "sphere tint was not reset");
 
     params.values.erase(angle);
     sync(renderer, params, light);

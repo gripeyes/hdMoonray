@@ -1,6 +1,7 @@
 {
     "HdMoonrayRendererPlugin" : {
         "valid" : true,
+        "destroyifdeactivated" : true,
         "aovsupport" : true,
         "menulabel" : "Moonray",
         "needsselection" : true,
@@ -36,6 +37,7 @@
     },
     "HdMoonrayRendererDebugPlugin" : {
         "valid" : true,
+        "destroyifdeactivated" : true,
         "aovsupport" : true,
         "menulabel" : "Moonray (Debug)",
         "needsselection" : true,

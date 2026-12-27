@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "ArrasRenderer.h"
+#include "ArrasFramePolicy.h"
 #include <hydramoonray/RenderSettings.h>
 #include <hydramoonray/HdmLog.h>
 
@@ -65,6 +66,7 @@ ArrasRenderer::resetReceiver()
     mCurrentDenoiseEngine = mSettings.getDenoiseEngine();
     mFbReceiver->setDenoiseEngine(mCurrentDenoiseEngine);
 
+    mReceiverIsLocal = mSettings.isLocalMode();
     mProgress = -1;
 }
 
@@ -224,6 +226,15 @@ ArrasRenderer::messageHandler(const arras4::api::Message& msg)
                       " status=", frameMsg->getStatus(),
                       " numBuffers=", frameMsg->mHeader.mNumBuffers);
 
+        if (isStaleLocalImage(mReceiverIsLocal, frameMsg->getProgress(),
+                              frameMsg->mHeader.mFrameId, mLatestUpdateFrameId)) {
+            // The local sender resets its delta history when the next render
+            // starts. Retain the last accepted image until that render arrives.
+            guard.unlock();
+            acknowledgeProgressiveFrame();
+            return;
+        }
+
         try {
             if (!mFbReceiver->decodeProgressiveFrame(*frameMsg, true, []() {})) {
                 fail("The frame receiver rejected a rendered frame");
@@ -244,7 +255,9 @@ ArrasRenderer::messageHandler(const arras4::api::Message& msg)
         // we don't want to incorrectly think that this completes the most recent update)
         // Frames from older updates will have a frame id (aka sync id) less than the
         // frame id sent with the latest message.
-        bool fromLatestUpdate = mFbReceiver->getFrameId() >= mLatestUpdateFrameId;
+        const auto frameId = mFbReceiver->getFrameId();
+        const bool fromLatestUpdate = mReceiverIsLocal ? !isOlderArrasFrame(frameId, mLatestUpdateFrameId)
+                                                       : frameId >= mLatestUpdateFrameId;
 
         // update elapsed seconds
         if (fromLatestUpdate) {
@@ -264,14 +277,20 @@ ArrasRenderer::messageHandler(const arras4::api::Message& msg)
 
         // Queue the acknowledgement after releasing the receiver state lock.
         guard.unlock();
-        mcrt::CreditUpdate::Ptr creditMsg = std::make_shared<mcrt::CreditUpdate>();
-        creditMsg->value() = 1;
-        try {
-            mSDK->sendMessage(creditMsg);
-        } catch (std::exception& ex) {
-            Logger::error("Credit message send failed: ",ex.what());
-            hdmLogArras("creditSendFailed");
-        }
+        acknowledgeProgressiveFrame();
+    }
+}
+
+void
+ArrasRenderer::acknowledgeProgressiveFrame()
+{
+    mcrt::CreditUpdate::Ptr creditMsg = std::make_shared<mcrt::CreditUpdate>();
+    creditMsg->value() = 1;
+    try {
+        mSDK->sendMessage(creditMsg);
+    } catch (const std::exception& ex) {
+        Logger::error("Credit message send failed: ", ex.what());
+        hdmLogArras("creditSendFailed");
     }
 }
 

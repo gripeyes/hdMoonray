@@ -64,6 +64,7 @@ private:
 
      // Called when messages are received from the renderer
     void messageHandler(const arras4::api::Message& msg);
+    void acknowledgeProgressiveFrame();
 
     // Report that no more images will come from the current session. Any thread.
     void fail(const std::string& reason);
@@ -121,6 +122,7 @@ private:
     // receive an incoming image we know if the update was applied prior
     // to generation of the image
     uint32_t mLatestUpdateFrameId{0};
+    bool mReceiverIsLocal{true};
 
     // have we received a complete render of the last sent update?
     std::atomic<bool> mFrameComplete{false};

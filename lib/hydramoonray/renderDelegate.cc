@@ -156,7 +156,13 @@ VtDictionary
 HdMoonray_RenderDelegate::GetRenderStats() const
 {
     VtDictionary stats;
-    if (mScene.renderer() && !mScene.renderer()->isFrameComplete()) {
+    if (mScene.renderer() && mScene.renderer()->hasFailed()) {
+        // Houdini uses this integer to set the husk process exit status.
+        static const TfToken huskErrorStatus("huskErrorStatus");
+        static const TfToken rpAnn("renderProgressAnnotation");
+        stats[huskErrorStatus] = 1;
+        stats[rpAnn] = mScene.renderer()->getStatusString();
+    } else if (mScene.renderer() && !mScene.renderer()->isFrameComplete()) {
         auto progress = mScene.renderer()->getProgress();
         // This is the only value usdview reads, you have to turn on "View/Heads-Up Display/GPU Stats" to see it
         stats[HdPerfTokens->numCompletedSamples] = int(progress * 100000);
@@ -171,9 +177,6 @@ HdMoonray_RenderDelegate::GetRenderStats() const
         if (!status.empty()) {
             stats[rpAnn] = status;
         }
-    } else if (mScene.renderer() && mScene.renderer()->hasFailed()) {
-        static const TfToken rpAnn("renderProgressAnnotation");
-        stats[rpAnn] = mScene.renderer()->getStatusString();
     }
     return stats;
 }

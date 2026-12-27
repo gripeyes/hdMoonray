@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "ArrasRenderer.h"
-#include "ArrasFramePolicy.h"
 #include <hydramoonray/RenderSettings.h>
 #include <hydramoonray/HdmLog.h>
 
@@ -12,6 +11,7 @@
 #include <mcrt_messages/RDLMessage.h>
 #include <mcrt_messages/CreditUpdate.h>
 #include <mcrt_messages/RenderMessages.h>
+#include <message_api/messageapi_names.h>
 
 #include <chrono>
 #include <iostream>
@@ -81,6 +81,10 @@ ArrasRenderer::disconnect()
     if (mPaused) mSDK->resume();
     mPaused = false;
 
+    {
+        std::lock_guard<std::mutex> guard(mMutex);
+        mLocalFrames.setSession({});
+    }
     // Joins the message thread, which may be waiting for mMutex in messageHandler().
     // The caller must not hold it.
     mSDK->disconnect();
@@ -197,6 +201,10 @@ ArrasRenderer::connect(bool resetFailureCount)
         return false;
     }
 
+    {
+        std::lock_guard<std::mutex> guard(mMutex);
+        mLocalFrames.setSession(sessionId);
+    }
     mUpdateActive = true; // make sure endUpdate() sends a message
     hdmLogArras("endConnect");
     Logger::info("Moonray delegate created an Arras session with ID ",sessionId);
@@ -226,13 +234,19 @@ ArrasRenderer::messageHandler(const arras4::api::Message& msg)
                       " status=", frameMsg->getStatus(),
                       " numBuffers=", frameMsg->mHeader.mNumBuffers);
 
-        if (isStaleLocalImage(mReceiverIsLocal, frameMsg->getProgress(),
-                              frameMsg->mHeader.mFrameId, mLatestUpdateFrameId)) {
-            // The local sender resets its delta history when the next render
-            // starts. Retain the last accepted image until that render arrives.
-            guard.unlock();
-            acknowledgeProgressiveFrame();
-            return;
+        const bool hasImage = !(frameMsg->getProgress() < 0.0f);
+        const auto revision = frameMsg->mHeader.mFrameId;
+        if (mReceiverIsLocal) {
+            // Arras stamps the computation's address onto the wire envelope.
+            const auto from = msg.get(arras4::api::MessageData::from);
+            const auto& sessionId = from["session"];
+            const char* session = sessionId.isString() ? sessionId.asCString() : "";
+            if (!mLocalFrames.accepts(session, hasImage, frameMsg->getStatus() == mcrt::BaseFrame::STARTED,
+                                      revision, frameMsg->mSnapshotId, mLatestUpdateFrameId)) {
+                guard.unlock();
+                acknowledgeProgressiveFrame();
+                return;
+            }
         }
 
         try {
@@ -246,6 +260,10 @@ ArrasRenderer::messageHandler(const arras4::api::Message& msg)
             return;
         }
 
+        if (mReceiverIsLocal && hasImage) {
+            mLocalFrames.published(revision, frameMsg->mSnapshotId);
+        }
+
         // update progress. This may be -1.0 if mFbReceiver has received no images at all.
         // After the first received image, it should remain >= 0.0
         mProgress = mFbReceiver->getProgress();
@@ -256,7 +274,7 @@ ArrasRenderer::messageHandler(const arras4::api::Message& msg)
         // Frames from older updates will have a frame id (aka sync id) less than the
         // frame id sent with the latest message.
         const auto frameId = mFbReceiver->getFrameId();
-        const bool fromLatestUpdate = mReceiverIsLocal ? !isOlderArrasFrame(frameId, mLatestUpdateFrameId)
+        const bool fromLatestUpdate = mReceiverIsLocal ? frameId == mLatestUpdateFrameId
                                                        : frameId >= mLatestUpdateFrameId;
 
         // update elapsed seconds
@@ -505,6 +523,7 @@ ArrasRenderer::endUpdate()
         // Set the frame id (aka sync id) so that we can tell when we
         // start receiving frames associated with this update
         rdlMsg->mSyncId = ++mLatestUpdateFrameId;
+        if (mReceiverIsLocal) mLocalFrames.submitted(rdlMsg->mSyncId);
         mFrameComplete = false;   // we don't have a complete render of the last update...
         mElapsedSeconds = 0.0f;
         mElapsedBase = steadySeconds();

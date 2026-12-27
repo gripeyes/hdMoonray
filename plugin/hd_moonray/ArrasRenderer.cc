@@ -7,13 +7,16 @@
 
 #include <scene_rdl2/scene/rdl2/RenderOutput.h>
 #include <scene_rdl2/scene/rdl2/BinaryWriter.h>
+#include <scene_rdl2/common/grid_util/ProgressiveFrameBufferName.h>
 
 #include <mcrt_messages/RDLMessage.h>
 #include <mcrt_messages/CreditUpdate.h>
 #include <mcrt_messages/RenderMessages.h>
 #include <message_api/messageapi_names.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <iostream>
 
 namespace {
@@ -84,6 +87,7 @@ ArrasRenderer::disconnect()
     {
         std::lock_guard<std::mutex> guard(mMutex);
         mLocalFrames.setSession({});
+        mLocalUpdate.abandon();
     }
     // Joins the message thread, which may be waiting for mMutex in messageHandler().
     // The caller must not hold it.
@@ -262,6 +266,15 @@ ArrasRenderer::messageHandler(const arras4::api::Message& msg)
 
         if (mReceiverIsLocal && hasImage) {
             mLocalFrames.published(revision, frameMsg->mSnapshotId);
+            if (mLocalUpdate.needsPicture(revision) &&
+                std::any_of(frameMsg->mBuffers.begin(), frameMsg->mBuffers.end(),
+                            [](const mcrt::BaseFrame::DataBuffer& buffer) {
+                                return buffer.mDataLength && buffer.mName &&
+                                    std::strcmp(buffer.mName,
+                                                scene_rdl2::grid_util::ProgressiveFrameBufferName::Beauty) == 0;
+                            })) {
+                mLocalUpdate.receivedPicture(revision);
+            }
         }
 
         // update progress. This may be -1.0 if mFbReceiver has received no images at all.
@@ -435,8 +448,9 @@ ArrasRenderer::resolve(MoonrayOutput output, PixelData& pd, bool forceUpdate)
     if (!forceUpdate && n == pd.filmActivity) return false;
     pd.filmActivity = n;
 
+    bool copied = true;
     if (output.isBeauty()) {
-        mFbReceiver->getBeautyMTSafe(pd.vec, pd.mWidth, pd.mHeight);
+        copied = mFbReceiver->getBeautyMTSafe(pd.vec, pd.mWidth, pd.mHeight);
         pd.mChannels = 4;
     } else {
         unsigned n = mFbReceiver->getRenderOutputMTSafe(output.objectName(), pd.vec, pd.mWidth, pd.mHeight);
@@ -444,6 +458,11 @@ ArrasRenderer::resolve(MoonrayOutput output, PixelData& pd, bool forceUpdate)
         pd.mChannels = n;
     }
     pd.mData = pd.vec.data();
+    if (copied && pd.mData && pd.mWidth && pd.mHeight) {
+        // Any output copied for the pane can show this revision, including an
+        // AOV-only pane. Any pending scene edits stay dirty for the next pass.
+        mLocalUpdate.publishedPicture(mFbReceiver->getFrameId());
+    }
     return true;
 }
 
@@ -494,6 +513,12 @@ ArrasRenderer::endUpdate()
 
     if (!mConnected || !mSDK->isEngineReady()) return;
 
+    const bool coalesce = isHoudini() && mReceiverIsLocal;
+    if (coalesce) {
+        std::lock_guard<std::mutex> guard(mMutex);
+        if (mLocalUpdate.waitingForPublication()) return;
+    }
+
     hdmLogArras("sendUpdate");
     Logger::info("Restarting Arras render");
 
@@ -515,7 +540,6 @@ ArrasRenderer::endUpdate()
             return;
         }
     }
-    mSendEmptyUpdate = false;
     rdlMsg->mForceReload = false;
 
     {
@@ -524,6 +548,12 @@ ArrasRenderer::endUpdate()
         // start receiving frames associated with this update
         rdlMsg->mSyncId = ++mLatestUpdateFrameId;
         if (mReceiverIsLocal) mLocalFrames.submitted(rdlMsg->mSyncId);
+        // A frame can come back as soon as the SDK sender dequeues the update.
+        if (coalesce) {
+            mLocalUpdate.reserve(rdlMsg->mSyncId);
+        } else {
+            mLocalUpdate.abandon();
+        }
         mFrameComplete = false;   // we don't have a complete render of the last update...
         mElapsedSeconds = 0.0f;
         mElapsedBase = steadySeconds();
@@ -537,7 +567,15 @@ ArrasRenderer::endUpdate()
     } catch (std::exception& ex) {
         hdmLogArras("sendUpdateFailed");
         fail(std::string("RDL message send failed: ") + ex.what());
+        if (!coalesce) {
+            mSendEmptyUpdate = false;
+            mUpdateActive = false;
+        }
+        // Keep local viewport changes dirty. Reconnect will discard the old
+        // flight and enqueue the full authoritative scene.
+        return;
     }
+    mSendEmptyUpdate = false;
     mFirstMessageSent = true; // we've now sent the first message
 
     mUpdateActive = false;

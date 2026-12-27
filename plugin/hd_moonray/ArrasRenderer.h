@@ -5,6 +5,7 @@
 
 #include "ArrasSettings.h"
 #include "ArrasFramePolicy.h"
+#include "ArrasUpdateSlot.h"
 
 #include <hydramoonray/Renderer.h>
 
@@ -125,6 +126,7 @@ private:
     uint32_t mLatestUpdateFrameId{0};
     bool mReceiverIsLocal{true};
     ArrasFramePolicy mLocalFrames; // Protected by mMutex with the receiver.
+    ArrasUpdateSlot mLocalUpdate;  // Protected by mMutex with the receiver.
 
     // have we received a complete render of the last sent update?
     std::atomic<bool> mFrameComplete{false};

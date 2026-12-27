@@ -24,3 +24,12 @@ add_test(NAME hdmoonray_compatibility COMMAND hdmoonray_compatibility_test)
 set_tests_properties(hdmoonray_compatibility PROPERTIES
     LABELS "unit"
     ENVIRONMENT "RDL2_DSO_PATH=${CMAKE_INSTALL_PREFIX}/rdl2dso.proxy:${CMAKE_INSTALL_PREFIX}/rdl2dso")
+
+add_executable(hdmoonray_fixture_lights_test TestFixtureLights.cc)
+target_link_libraries(hdmoonray_fixture_lights_test PRIVATE hydramoonray)
+HdMoonray_cxx_compile_features(hdmoonray_fixture_lights_test)
+HdMoonray_cxx_compile_definitions(hdmoonray_fixture_lights_test)
+add_test(NAME hdmoonray_fixture_lights COMMAND hdmoonray_fixture_lights_test)
+set_tests_properties(hdmoonray_fixture_lights PROPERTIES
+    LABELS "unit"
+    ENVIRONMENT "RDL2_DSO_PATH=${CMAKE_INSTALL_PREFIX}/rdl2dso.proxy:${CMAKE_INSTALL_PREFIX}/rdl2dso")

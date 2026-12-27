@@ -141,6 +141,15 @@ getNodeParameterColorSpace(HdSceneDelegate* sceneDelegate,
     return TfToken();
 }
 
+// The parameter metadata is separate from the legacy network map.
+static bool
+useMaterialXFileColorSpace(const TfToken& identifier)
+{
+    const auto& id = identifier.GetString();
+    return id.find("ND_image_") == 0 || id.find("ND_tiledimage_") == 0 ||
+           id.find("ND_hextiledimage_") == 0;
+}
+
 // construct a Moonray shader SceneObject from a HdMaterialNode, and set its parameters
 MoonrayObject
 makeMoonrayShader(
@@ -168,6 +177,16 @@ makeMoonrayShader(
                 // if no connection, look for a direct value in the node parameters
                 (*attrIt).bind(MoonrayObject());
 
+                if (attrName == "source_color_space" && useMaterialXFileColorSpace(node.identifier)) {
+                    const TfToken file("file");
+                    const TfToken space = node.parameters.count(file)
+                        ? getNodeParameterColorSpace(sceneDelegate, materialId, node.path, file)
+                        : TfToken();
+                    if (!space.IsEmpty()) {
+                        (*attrIt).set(space.GetString());
+                        continue;
+                    }
+                }
                 auto valIt = node.parameters.find(TfToken(attrName));
                 if (valIt != node.parameters.end()) {
                     // Object valued RDL attributes are handled specially.

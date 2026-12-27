@@ -7,7 +7,7 @@
 #include "Utils.h"
 
 // If adding or changing the descriptors, the file
-// ../houdini/soho/parameters/HdMoonrayRendererPlugin_Viewport.ds must be updated to match
+// ../houdini/soho/parameters/HdMoonrayRendererPlugin_Viewport.ds.in must be updated to match
 
 // Note: disableRender forces use of the null render delegate, and can only be set at delegate creation time
 // generateOnly uses the regular delegate but skips the actual render, and can be set at any time.

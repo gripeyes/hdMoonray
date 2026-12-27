@@ -33,6 +33,17 @@ TF_DEFINE_PRIVATE_TOKENS(Tokens,
 
 using namespace hdMoonray;
 
+mcrt_dataio::ClientReceiverFb::DenoiseEngine
+denoiseEngine(bool useOidn)
+{
+    using Engine = mcrt_dataio::ClientReceiverFb::DenoiseEngine;
+#ifdef __APPLE__
+    // OptiX is unavailable on macOS.
+    useOidn = true;
+#endif
+    return useOidn ? Engine::OPEN_IMAGE_DENOISE : Engine::OPTIX;
+}
+
 std::string getMoonPackage()
 {
     // tries to identify the right version of either moonray or
@@ -141,6 +152,7 @@ void setupPackaging(bool local,
 namespace hdMoonray {
 
 ArrasSettings::ArrasSettings()
+    : mDenoiseEngine(denoiseEngine(false))
 {
     // may throw arras4::client::DefinitionLoadError
     mSingleHostTemplDef = arras4::client::SessionDefinition::load("hd_single");
@@ -288,18 +300,6 @@ ArrasSettings::setDenoiseMode(bool enable, bool oidn, bool albedoGuiding, bool n
 }
 
 void
-ArrasSettings::setDenoiseEngine(bool enable, bool oidn)
-{
-    if (enable){
-        if (oidn) {
-            mDenoiseEngine = mcrt_dataio::ClientReceiverFb::DenoiseEngine::OPEN_IMAGE_DENOISE;
-        } else {
-            mDenoiseEngine = mcrt_dataio::ClientReceiverFb::DenoiseEngine::OPTIX;
-        }
-    }
-}
-
-void
 ArrasSettings::applySettings(const RenderSettings& settings)
 {
     setLocalMode(!settings.get<bool>(Tokens->useRemoteHosts));
@@ -309,8 +309,10 @@ ArrasSettings::applySettings(const RenderSettings& settings)
     setMaxFps(settings.get<float>(Tokens->maxFps));
     setExecMode(settings.getExecutionMode());
     setMaxConnectRetries(settings.get<int>(Tokens->maxConnectRetries));
+    const bool useOidn = settings.get<bool>(Tokens->enableOIDN);
+    mDenoiseEngine = denoiseEngine(useOidn);
     setDenoiseMode(settings.get<bool>(Tokens->enableDenoise),
-                   settings.get<bool>(Tokens->enableOIDN),
+                   useOidn,
                    settings.get<bool>(Tokens->denoiseAlbedoGuiding),
                    settings.get<bool>(Tokens->denoiseNormalGuiding));
 }

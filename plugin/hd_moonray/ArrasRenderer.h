@@ -4,6 +4,7 @@
 #pragma once
 
 #include "ArrasSettings.h"
+#include "ArrasFramePolicy.h"
 
 #include <hydramoonray/Renderer.h>
 
@@ -123,6 +124,7 @@ private:
     // to generation of the image
     uint32_t mLatestUpdateFrameId{0};
     bool mReceiverIsLocal{true};
+    ArrasFramePolicy mLocalFrames; // Protected by mMutex with the receiver.
 
     // have we received a complete render of the last sent update?
     std::atomic<bool> mFrameComplete{false};

@@ -177,6 +177,16 @@ makeMoonrayShader(
                 // if no connection, look for a direct value in the node parameters
                 (*attrIt).bind(MoonrayObject());
 
+                if (attrName == "source_color_space" && useMaterialXFileColorSpace(node.identifier)) {
+                    const TfToken file("file");
+                    const TfToken space = node.parameters.count(file)
+                        ? getNodeParameterColorSpace(sceneDelegate, materialId, node.path, file)
+                        : TfToken();
+                    if (!space.IsEmpty()) {
+                        (*attrIt).set(space.GetString());
+                        continue;
+                    }
+                }
                 auto valIt = node.parameters.find(TfToken(attrName));
                 if (valIt != node.parameters.end()) {
                     // Object valued RDL attributes are handled specially.
@@ -190,14 +200,6 @@ makeMoonrayShader(
                             getNodeParameterColorSpace(sceneDelegate, materialId,
                                                        node.path, valIt->first));
                     }
-                } else if (attrName == "source_color_space" &&
-                           useMaterialXFileColorSpace(node.identifier)) {
-                    const TfToken file("file");
-                    const TfToken space = node.parameters.count(file)
-                        ? getNodeParameterColorSpace(sceneDelegate, materialId, node.path, file)
-                        : TfToken();
-                    if (space.IsEmpty()) (*attrIt).setToDefault();
-                    else (*attrIt).set(space.GetString());
                 } else {
                     (*attrIt).setToDefault();
                 }

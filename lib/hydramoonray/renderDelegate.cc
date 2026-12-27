@@ -30,6 +30,10 @@ using namespace pxr;
 namespace hdMoonray {
 
 static const TfToken renderingColorSpaceToken("renderingColorSpace");
+static const TfToken stageMetersPerUnitToken("stageMetersPerUnit");
+static const TfToken sceneScaleTokens[] = {
+    TfToken("sceneVariable:scene_scale"), TfToken("sceneVariable_scene_scale")
+};
 
 
 HdMoonray_RenderDelegate::HdMoonray_RenderDelegate(Renderer* renderer)
@@ -438,12 +442,12 @@ HdMoonray_RenderDelegate::applySettings()
 void
 HdMoonray_RenderDelegate::resetSettingsToDefaults()
 {
-    static const TfToken stageMetersPerUnit("stageMetersPerUnit");
-    const VtValue stageScale = GetRenderSetting(stageMetersPerUnit);
+    const VtValue stageScale = GetRenderSetting(stageMetersPerUnitToken);
     _settingsMap.clear();
+    mBufferedSceneScaleSettings.clear();
     _PopulateDefaultSettings(mRenderSettingDescriptors);
     if (!stageScale.IsEmpty()) {
-        _settingsMap[stageMetersPerUnit] = stageScale;
+        _settingsMap[stageMetersPerUnitToken] = stageScale;
     }
     _settingsVersion++; // force update on next applySettings() call
     if (options().getShowRenderSettingChanges()) {
@@ -460,6 +464,49 @@ HdMoonray_RenderDelegate::setRenderSettings(VtDictionary const& namespacedSettin
     for (const auto& entry : namespacedSettings) {
         SetRenderSetting(TfToken(entry.first), entry.second);
     }
+}
+
+bool
+HdMoonray_RenderDelegate::setBufferedRenderSettings(const VtDictionary* namespacedSettings)
+{
+    const unsigned previousVersion = GetRenderSettingsVersion();
+    HdRenderSettingsMap scaleSettings;
+    if (namespacedSettings) {
+        for (const auto& entry : *namespacedSettings) {
+            const TfToken key(SdfPath::StripPrefixNamespace(entry.first, "moonray").first);
+            if (key == sceneScaleTokens[0] || key == sceneScaleTokens[1]) {
+                if (!entry.second.IsEmpty()) {
+                    scaleSettings[key] = entry.second;
+                }
+            } else {
+                SetRenderSetting(TfToken(entry.first), entry.second);
+            }
+        }
+    }
+
+    // Keep the active prim's scale separate from settings supplied by the
+    // client so removing the prim opinion reveals the client's current value.
+    if (mBufferedSceneScaleSettings != scaleSettings) {
+        mBufferedSceneScaleSettings.swap(scaleSettings);
+        ++_settingsVersion;
+    }
+    return GetRenderSettingsVersion() != previousVersion;
+}
+
+VtValue
+HdMoonray_RenderDelegate::sceneScaleSetting() const
+{
+    for (const TfToken& key : sceneScaleTokens) {
+        const auto it = mBufferedSceneScaleSettings.find(key);
+        if (it != mBufferedSceneScaleSettings.end()) {
+            return it->second;
+        }
+        const VtValue setting = GetRenderSetting(key);
+        if (!setting.IsEmpty()) {
+            return setting;
+        }
+    }
+    return GetRenderSetting(stageMetersPerUnitToken);
 }
 
 void

@@ -25,7 +25,7 @@ class HdMoonray_RenderVar
 public:
 
     void setAov(const pxr::HdRenderPassAovBinding& aovBinding,
-                HdMoonray_RenderDelegate* renderDelegate);
+                HdMoonray_RenderDelegate* renderDelegate, const pxr::SdfPath& bufferId);
 
     void setAov(const pxr::HdRenderSettings::RenderProduct& product,
                 const pxr::HdRenderSettings::RenderProduct::RenderVar& renderVar,
@@ -52,7 +52,7 @@ private:
                       pxr::HdFormat targetFormat,
                       const pxr::VtDictionary& aovSettings,
                       const std::string& fileName,
-                      HdMoonray_RenderDelegate* renderDelegate);
+                      HdMoonray_RenderDelegate* renderDelegate, const std::string& prefix = "/_outputs/");
 
     pxr::TfToken mSourceName;
     MoonrayOutput mOutput;

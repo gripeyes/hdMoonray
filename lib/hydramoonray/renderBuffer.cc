@@ -95,7 +95,7 @@ HdMoonray_RenderBuffer::bind(const HdRenderPassAovBinding& aovBinding, const HdM
     hdmLogRenderBuffer("Bind", GetId());
     mBound = true;
 
-    mRenderVar.setAov(aovBinding, mRenderDelegate);
+    mRenderVar.setAov(aovBinding, mRenderDelegate, GetId());
 
     hdmLogRenderBuffer("EndBind", GetId());
 }

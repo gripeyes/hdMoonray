@@ -6,6 +6,7 @@
 #include <iostream>
 #include <fstream>
 #include <cstdlib>
+#include <chrono>
 
 namespace {
 
@@ -94,6 +95,18 @@ void hdmLogArras(const std::string& msg)
         std::stringstream s;
         s << "Arras " << msg << std::endl;
         (*stream) << s.str();
+        stream->flush();
+    }
+}
+
+void hdmLogViewportFilm(unsigned frameId)
+{
+    if (std::ostream* stream = HdmLogInfo::getStream()) {
+        const auto now = std::chrono::steady_clock::now().time_since_epoch();
+        const auto nanoseconds = std::chrono::duration_cast<std::chrono::nanoseconds>(now).count();
+        std::stringstream line;
+        line << "ViewportFilm " << frameId << " " << nanoseconds << std::endl;
+        (*stream) << line.str();
         stream->flush();
     }
 }

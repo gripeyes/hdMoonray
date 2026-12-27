@@ -122,6 +122,7 @@ private:
     // receive an incoming image we know if the update was applied prior
     // to generation of the image
     uint32_t mLatestUpdateFrameId{0};
+    uint32_t mLastLoggedBeautyFrameId{0};
     bool mReceiverIsLocal{true};
 
     // have we received a complete render of the last sent update?

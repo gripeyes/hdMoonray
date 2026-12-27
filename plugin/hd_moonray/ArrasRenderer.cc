@@ -420,6 +420,11 @@ ArrasRenderer::resolve(MoonrayOutput output, PixelData& pd, bool forceUpdate)
     if (output.isBeauty()) {
         mFbReceiver->getBeautyMTSafe(pd.vec, pd.mWidth, pd.mHeight);
         pd.mChannels = 4;
+        const auto frameId = mFbReceiver->getFrameId();
+        if (frameId == mLatestUpdateFrameId && frameId != mLastLoggedBeautyFrameId) {
+            hdmLogViewportFilm(frameId);
+            mLastLoggedBeautyFrameId = frameId;
+        }
     } else {
         unsigned n = mFbReceiver->getRenderOutputMTSafe(output.objectName(), pd.vec, pd.mWidth, pd.mHeight);
         if (not n) return false; // ignore occasional bad data

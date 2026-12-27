@@ -19,6 +19,7 @@ void hdmLogSyncEnd(const pxr::SdfPath& id);
 void hdmLogRenderBuffer(const std::string& msg,const pxr::SdfPath& id);
 
 void hdmLogArras(const std::string& msg);
+void hdmLogViewportFilm(unsigned frameId);
 
 }
 

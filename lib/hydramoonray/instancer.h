@@ -49,6 +49,7 @@ public:
               pxr::HdDirtyBits     *dirtyBits) override;
 
 private:
+    std::vector<pxr::GfMatrix4d> lightTransforms(const pxr::VtIntArray& indices) const;
     void applyPrimvarOverrides(MoonrayObject obj, int index);
     
     struct PrimvarInfo {

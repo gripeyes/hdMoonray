@@ -360,9 +360,95 @@ HdMoonray_Instancer::makeInstanceLights(const SdfPath& prototypeId,
 
     _SyncInstancerAndParents(sceneDelegate->GetRenderIndex(), id);
 
-    VtIntArray indices = sceneDelegate->GetInstanceIndices(id, prototypeId);
-    const size_t count = indices.size();
+    // A light has no InstanceGeometry. Flatten the parent chain with the
+    // innermost index varying fastest, keeping each level's primvar indices.
+    struct Level {
+        HdMoonray_Instancer* source;
+        VtIntArray indices;
+        std::vector<GfMatrix4d> transforms;
+    };
+    std::vector<Level> levels;
+    size_t count = 1;
+    SdfPath child = prototypeId;
+    for (auto* level = this; ; ) {
+        if (!level || std::any_of(levels.begin(), levels.end(),
+                [level](const Level& l) { return l.source == level; })) {
+            TF_WARN("Missing or cyclic parent instancer for %s", prototypeId.GetText());
+            count = 0;
+            break;
+        }
+        VtIntArray indices = sceneDelegate->GetInstanceIndices(level->GetId(), child);
+        if (indices.empty() || indices.size() > instances.max_size() / count ||
+            std::any_of(indices.cbegin(), indices.cend(), [](int i) { return i < 0; })) {
+            if (!indices.empty()) TF_WARN("Invalid instance indices for %s", prototypeId.GetText());
+            count = 0;
+            break;
+        }
+        count *= indices.size();
+        levels.push_back({level, std::move(indices), {}});
+        auto& current = levels.back();
+        current.transforms = level->lightTransforms(current.indices);
+        if (level->GetParentId().IsEmpty()) break;
+        child = level->GetId();
+        level = static_cast<HdMoonray_Instancer*>(
+            sceneDelegate->GetRenderIndex().GetInstancer(level->GetParentId()));
+    }
 
+    const rdl2::Node* node = prototype.sceneObjectAs<rdl2::Node>();
+    const GfMatrix4d lightXform0 = reinterpret_cast<const GfMatrix4d&>(
+        node->get(rdl2::Node::sNodeXformKey, rdl2::TIMESTEP_BEGIN));
+    const GfMatrix4d lightXform1 = reinterpret_cast<const GfMatrix4d&>(
+        node->get(rdl2::Node::sNodeXformKey, rdl2::TIMESTEP_END));
+
+    // get the categories of the prototype, so we can register the instances too
+    TfToken lightLinkCategory = sceneDelegate->GetLightParamValue(prototypeId, HdTokens->lightLink).GetWithDefault<TfToken>(TfToken());
+    TfToken shadowLinkCategory = sceneDelegate->GetLightParamValue(prototypeId, HdTokens->shadowLink).GetWithDefault<TfToken>(TfToken());
+
+    // (re)build the instance lights, and turn off any excess ones
+    if (instances.size() < count) instances.resize(count, MoonrayObject());
+    for (size_t i = count; i < instances.size(); i++) {
+        if (instances[i].isValid()) {
+            instances[i].beginUpdate();
+            instances[i].set("on", false);
+            instances[i].endUpdate();
+        }
+    }
+
+    for (size_t i = 0; i < count; i++) {
+        if (!instances[i].isValid()) {
+            std::string suffix = "_i" + std::to_string(i);
+            std::string className = prototype.className();
+            MoonrayObject object = renderDelegate.scene().createObject(className, prototypeId, suffix);
+            if (object.isNull()) break; // it already printed an error, give up
+            instances[i] = object;
+        }
+        instances[i].beginUpdate();
+        instances[i].copyFrom(prototype);
+        GfMatrix4d transform = levels.front().transforms[i % levels.front().indices.size()];
+        size_t index = i / levels.front().indices.size();
+        for (size_t j = 1; j < levels.size(); ++j) {
+            const size_t n = levels[j].indices.size();
+            transform *= levels[j].transforms[index % n];
+            index /= n;
+        }
+        instances[i].set("node_xform", lightXform0 * transform, lightXform1 * transform);
+        instances[i].set("on", on);
+        index = i;
+        for (const Level& l : levels) {
+            l.source->applyPrimvarOverrides(instances[i], l.indices[index % l.indices.size()]);
+            index /= l.indices.size();
+        }
+        instances[i].endUpdate();
+        renderDelegate.scene().setCategory(instances[i], LightCategory, lightLinkCategory);
+        renderDelegate.scene().setCategory(instances[i], ShadowCategory, shadowLinkCategory);
+    }
+
+}
+
+std::vector<GfMatrix4d>
+HdMoonray_Instancer::lightTransforms(const VtIntArray& indices) const
+{
+    const size_t count = indices.size();
     // Hydra applies, in this order: the transform of the light, the instance transform,
     // scale, rotation, translation, and the transform of the instancer
     std::vector<GfMatrix4d> xforms(count, GfMatrix4d(1));
@@ -405,45 +491,7 @@ HdMoonray_Instancer::makeInstanceLights(const SdfPath& prototypeId,
 
     for (GfMatrix4d& xform : xforms) xform *= mXform;
 
-    const rdl2::Node* node = prototype.sceneObjectAs<rdl2::Node>();
-    const GfMatrix4d lightXform0 = reinterpret_cast<const GfMatrix4d&>(
-        node->get(rdl2::Node::sNodeXformKey, rdl2::TIMESTEP_BEGIN));
-    const GfMatrix4d lightXform1 = reinterpret_cast<const GfMatrix4d&>(
-        node->get(rdl2::Node::sNodeXformKey, rdl2::TIMESTEP_END));
-
-    // get the categories of the prototype, so we can register the instances too
-    TfToken lightLinkCategory = sceneDelegate->GetLightParamValue(prototypeId, HdTokens->lightLink).GetWithDefault<TfToken>(TfToken());
-    TfToken shadowLinkCategory = sceneDelegate->GetLightParamValue(prototypeId, HdTokens->shadowLink).GetWithDefault<TfToken>(TfToken());
-   
-    // (re)build the instance lights, and turn off any excess ones
-    if (instances.size() < count) instances.resize(count, MoonrayObject());
-    for (size_t i = count; i < instances.size(); i++) {
-        if (instances[i].isValid()) {
-            instances[i].beginUpdate();
-            instances[i].set("on", false);
-            instances[i].endUpdate();
-        }
-    }
-
-    for (size_t i = 0; i < count; i++) {
-        if (!instances[i].isValid()) {
-            std::string suffix = "_i" + std::to_string(i);
-            std::string className = prototype.className();
-            MoonrayObject object = renderDelegate.scene().createObject(className, prototypeId, suffix);
-            if (object.isNull()) break; // it already printed an error, give up
-            instances[i] = object;
-        }
-        instances[i].beginUpdate();
-        instances[i].copyFrom(prototype);
-        instances[i].set("node_xform", lightXform0 * xforms[i], lightXform1 * xforms[i]);
-        instances[i].set("on", on);
-        applyPrimvarOverrides(instances[i], indices[i]);
-        instances[i].endUpdate();
-        renderDelegate.scene().setCategory(instances[i], LightCategory, lightLinkCategory);
-        renderDelegate.scene().setCategory(instances[i], ShadowCategory, shadowLinkCategory);
-    }
-
-    // TODO This instancer may be a prototype for another instancer
+    return xforms;
 }
 
 void

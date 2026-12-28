@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <hydramoonray/ColorManagement.h>
+#include <hydramoonray/MoonraySceneIndexPlugin.h>
 #include <hydramoonray/NullRenderer.h>
 #include <hydramoonray/ValueConverter.h>
 #include <hydramoonray/mesh.h>
@@ -8,6 +9,10 @@
 #include <hydramoonray/renderPass.h>
 #include <hydramoonray/shader_utils.h>
 
+#include <pxr/imaging/hd/meshSchema.h>
+#include <pxr/imaging/hd/retainedDataSource.h>
+#include <pxr/imaging/hd/retainedSceneIndex.h>
+#include <pxr/imaging/hdsi/implicitSurfaceSceneIndex.h>
 #include <pxr/usd/sdf/assetPath.h>
 #include <scene_rdl2/scene/rdl2/SceneContext.h>
 
@@ -24,6 +29,92 @@ namespace {
 void require(bool condition, const char* message)
 {
     if (!condition) throw std::runtime_error(message);
+}
+
+class TestSceneIndexPlugin : public MoonraySceneIndexPlugin {
+public:
+    using MoonraySceneIndexPlugin::_AppendSceneIndex;
+};
+
+class EditableSidedness : public HdBoolDataSource {
+public:
+    bool value = true;
+    bool GetTypedValue(Time) override { return value; }
+    VtValue GetValue(Time) override { return VtValue(value); }
+    bool GetContributingSampleTimesForInterval(Time, Time, std::vector<Time>*) override
+    {
+        return false;
+    }
+};
+
+class SidednessObserver : public HdSceneIndexObserver {
+public:
+    SdfPath dirtiedPath;
+    void PrimsAdded(const HdSceneIndexBase&, const AddedPrimEntries&) override {}
+    void PrimsRemoved(const HdSceneIndexBase&, const RemovedPrimEntries&) override {}
+    void PrimsRenamed(const HdSceneIndexBase&, const RenamedPrimEntries&) override {}
+    void PrimsDirtied(const HdSceneIndexBase&, const DirtiedPrimEntries& entries) override
+    {
+        for (const auto& entry : entries) {
+            if (entry.dirtyLocators.Intersects(HdMeshSchema::GetDoubleSidedLocator())) {
+                dirtiedPath = entry.primPath;
+            }
+        }
+    }
+};
+
+void testImplicitSidedness()
+{
+    const auto source = HdRetainedSceneIndex::New();
+    const auto toMesh = HdRetainedTypedSampledDataSource<TfToken>::New(
+        HdsiImplicitSurfaceSceneIndexTokens->toMesh);
+    const auto args = HdRetainedContainerDataSource::New(
+        HdPrimTypeTokens->sphere, toMesh, HdPrimTypeTokens->cube, toMesh,
+        HdPrimTypeTokens->cylinder, toMesh, HdPrimTypeTokens->cone, toMesh,
+        HdPrimTypeTokens->capsule, toMesh);
+    TestSceneIndexPlugin plugin;
+    const auto output = plugin._AppendSceneIndex(source, args);
+    SidednessObserver observer;
+    output->AddObserver(TfCreateWeakPtr(&observer));
+
+    for (const auto& type : {HdPrimTypeTokens->sphere, HdPrimTypeTokens->cube,
+                             HdPrimTypeTokens->cylinder, HdPrimTypeTokens->cone,
+                             HdPrimTypeTokens->capsule}) {
+        const SdfPath path("/" + type.GetString());
+        const auto editable = std::make_shared<EditableSidedness>();
+        const auto input = HdRetainedContainerDataSource::New(
+            HdMeshSchema::GetSchemaToken(),
+            HdMeshSchema::Builder().SetDoubleSided(editable).Build());
+        auto check = [&](bool expected) {
+            const auto prim = output->GetPrim(path);
+            require(prim.primType == HdPrimTypeTokens->mesh, "implicit prim was not converted");
+            const auto mesh = HdMeshSchema::GetFromParent(prim.dataSource);
+            const auto sidedness = mesh.GetDoubleSided();
+            const auto indices = mesh.GetTopology().GetFaceVertexIndices();
+            require(sidedness && sidedness->GetTypedValue(0) == expected, "wrong generated mesh sidedness");
+            require(indices && !indices->GetTypedValue(0).empty(), "generated mesh lost its topology");
+        };
+        source->AddPrims({{path, type, input}});
+        check(true);
+        editable->value = false;
+        source->DirtyPrims({{path, HdDataSourceLocatorSet{HdMeshSchema::GetDoubleSidedLocator()}}});
+        require(observer.dirtiedPath == path, "generated mesh lost sidedness invalidation");
+        check(false);
+        editable->value = true;
+        source->AddPrims({{path, type, HdRetainedContainerDataSource::New()}});
+        check(false);
+        source->RemovePrims({{path}});
+        require(output->GetPrim(path).primType.IsEmpty(), "removed implicit prim survived conversion");
+    }
+
+    const SdfPath meshPath("/authoredMesh");
+    const auto meshInput = HdRetainedContainerDataSource::New(
+        HdMeshSchema::GetSchemaToken(), HdMeshSchema::Builder().SetDoubleSided(
+            HdRetainedTypedSampledDataSource<bool>::New(true)).Build());
+    source->AddPrims({{meshPath, HdPrimTypeTokens->mesh, meshInput}});
+    const auto meshSidedness = HdMeshSchema::GetFromParent(output->GetPrim(meshPath).dataSource).GetDoubleSided();
+    require(meshSidedness && meshSidedness->GetTypedValue(0), "authored mesh lost its sidedness");
+    output->RemoveObserver(TfCreateWeakPtr(&observer));
 }
 
 void testExplicitColorConfigRefresh()
@@ -220,6 +311,7 @@ int main()
     try {
         testExplicitColorConfigRefresh();
         testRenderRoute();
+        testImplicitSidedness();
         testBufferedSceneScale();
         testMeshResolution();
         testReservedAttributeMaps();

@@ -11,6 +11,8 @@
 #include <pxr/base/vt/dictionary.h>
 #include <pxr/imaging/hd/renderDelegate.h>
 
+#include <atomic>
+
 namespace hdMoonray {
 
 class Renderer;
@@ -89,6 +91,9 @@ public:
     void setRenderSettings(pxr::VtDictionary const& namespacedSettings);
     bool setBufferedRenderSettings(const pxr::VtDictionary* namespacedSettings);
     pxr::VtValue sceneScaleSetting() const;
+    bool isHusk() const { return mIsHusk; }
+    bool hasMissingOfflineCamera() const { return mMissingOfflineCamera.load(); }
+    void setMissingOfflineCamera(bool missing) { mMissingOfflineCamera.store(missing); }
 
     // Fix for Pixar bug https://github.com/PixarAnimationStudios/USD/issues/801
     bool setRenderTags(pxr::HdRenderIndex* index, const pxr::TfTokenVector&);
@@ -115,6 +120,8 @@ private:
     void colorConfigChanged();
     void setRenderingColorSpace(const pxr::TfToken& token);
     void markColorDependentSprimsDirty();
+    bool mIsHusk = false;
+    std::atomic<bool> mMissingOfflineCamera{false};
     ColorManagement mColorManagement;
     MoonrayScene mScene;
     Options mOptions;

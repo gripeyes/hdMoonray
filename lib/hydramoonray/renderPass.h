@@ -59,7 +59,8 @@ private:
                                  pxr::HdSceneIndexBaseRefPtr sceneIndex);
 
     void execFromRenderSettingsPrim(const HdMoonray_RenderSettings* rsprim);
-    void renderProduct(const pxr::HdRenderSettings::RenderProduct& product);
+    void renderProduct(const pxr::HdRenderSettings::RenderProduct& product,
+                       HdMoonray_Camera& camera);
     void retireProductOutputs();
 
     void showRenderPass(const pxr::HdRenderPassStateSharedPtr& renderPassState,
@@ -67,6 +68,7 @@ private:
 
     HdMoonray_RenderDelegate& mRenderDelegate;
     mutable bool mDeferIsConverged = false;
+    bool mWaitingForCamera = false;
     bool mProductRenderComplete = false; 
     unsigned mRenderSettingsVersion = 0;
     std::vector<HdMoonray_RenderVar> mProductOutputs;

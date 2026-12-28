@@ -140,6 +140,13 @@ void testMissingCamera(bool husk, bool mplay)
     HdDirtyBits cameraBits = camera.GetInitialDirtyBitsMask();
     camera.Sync(&sceneDelegate, delegate.GetRenderParam(), &cameraBits);
     state->SetCamera(&camera);
+    if (husk) {
+        HdMoonray_RenderPass sibling(index.get(), collection, &delegate);
+        sibling.Execute(state, {});
+        require(sibling.IsConverged(), "offline sibling pass continued after the terminal camera error");
+        require(delegate.GetRenderStats().count("huskErrorStatus"), "sibling pass cleared the camera error");
+        return;
+    }
     pass.Execute(state, {});
     require(!delegate.GetRenderStats().count("huskErrorStatus"), "valid camera retained the previous error");
     require(!pass.IsConverged(), "recovered camera lost the final image presentation opportunity");

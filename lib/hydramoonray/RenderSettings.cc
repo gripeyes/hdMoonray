@@ -50,9 +50,10 @@ RenderSettings::addDescriptors(HdRenderSettingDescriptorList& descriptorList) co
         { "Show Render Settings",     Tokens->showRenderSettings,  VtValue(getEnv("HDMOONRAY_SHOW_RENDER_SETTINGS", false)) },
         { "Show Render Passes",       Tokens->showRenderPasses,    VtValue(getEnv("HDMOONRAY_SHOW_RENDER_PASSES", false)) },
         { "Rdla output",              Tokens->rdlOutput,           VtValue(getEnv("HDMOONRAY_RDLA_OUTPUT","")) },
-        { "DoubleSided",              Tokens->doubleSided,         VtValue(getEnv("HDMOONRAY_DOUBLESIDED", false)) },
+        // Glass and random walk subsurface need the back faces. A side_type primvar still wins.
+        { "DoubleSided",              Tokens->doubleSided,         VtValue(getEnv("HDMOONRAY_DOUBLESIDED", true)) },
         { "Maximum Mesh Resolution",  Tokens->maxMeshResolution,   VtValue(getEnv("HDMOONRAY_MAX_MESH_RESOLUTION", 0.0f)) },
-        { "Decode Normals",           Tokens->decodeNormals,       VtValue(getEnv("HDMOONRAY_DOUBLESIDED", false)) },
+        { "Decode Normals",           Tokens->decodeNormals,       VtValue(getEnv("HDMOONRAY_DECODE_NORMALS", false)) },
         { "Enable Motion Blur",       Tokens->enableMotionBlur,    VtValue(getEnv("HDMOONRAY_ENABLE_MOTION_BLUR", true)) },
         { "Prune Willow",             Tokens->pruneWillow,         VtValue(getEnv("HDMOONRAY_PRUNE_WILLOW", false)) },
         { "Prune FurDeform",          Tokens->pruneFurDeform,      VtValue(getEnv("HDMOONRAY_PRUNE_FURDEFORM", false)) },

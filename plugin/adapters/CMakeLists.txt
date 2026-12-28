@@ -19,6 +19,7 @@ endif()
 
 target_sources(${component}
     PRIVATE
+        MoonrayImplicitSidednessAdapter.cc
         MoonrayLightAttributesAdapter.cc
         MoonrayMeshLightAdapter.cc
         MoonrayLightFilterAdapter.cc

@@ -105,6 +105,51 @@ void testAovRemoval()
     require(backend->isUpdateActive(), "Finalize did not schedule an output delta");
 }
 
+void testMissingCamera(bool husk, bool mplay)
+{
+    HdRenderSettingsMap settings;
+    if (husk) {
+        settings[TfToken("usdFilename")] = VtValue(std::string("scene.usd"));
+    } else {
+        settings[TfToken("houdini:viewport")] = VtValue(true);
+    }
+    if (mplay) {
+        settings[TfToken("houdini:interactive")] = VtValue(std::string("husk:mplay"));
+    }
+
+    auto* backend = new Backend;
+    HdMoonray_RenderDelegate delegate(backend, settings);
+    std::unique_ptr<HdRenderIndex> index(HdRenderIndex::New(&delegate, {}));
+    HdSceneDelegate sceneDelegate(index.get(), SdfPath::AbsoluteRootPath());
+    HdRprimCollection collection(TfToken("geometry"), HdReprSelector(TfToken("smoothHull")));
+    HdMoonray_RenderPass pass(index.get(), collection, &delegate);
+    auto state = std::make_shared<HdRenderPassState>();
+    state->SetViewport(GfVec4d(0, 0, 4, 4));
+    backend->beginUpdate();
+    pass.Execute(state, {});
+    require(pass.IsConverged() == husk, "missing camera used the wrong convergence policy");
+    const auto stats = delegate.GetRenderStats();
+    const auto error = stats.find("huskErrorStatus");
+    require(!husk || (error != stats.end() && error->second.IsHolding<int>() &&
+                     error->second.UncheckedGet<int>() == 1), "husk did not receive a camera error");
+    require(husk || error == stats.end(), "viewport reported a terminal camera error");
+    pass.Execute(state, {});
+    require(pass.IsConverged() == husk, "repeated missing camera changed convergence");
+
+    HdMoonray_Camera camera(SdfPath("/camera"));
+    HdDirtyBits cameraBits = camera.GetInitialDirtyBitsMask();
+    camera.Sync(&sceneDelegate, delegate.GetRenderParam(), &cameraBits);
+    state->SetCamera(&camera);
+    pass.Execute(state, {});
+    require(!delegate.GetRenderStats().count("huskErrorStatus"), "valid camera retained the previous error");
+    require(!pass.IsConverged(), "recovered camera lost the final image presentation opportunity");
+    require(pass.IsConverged(), "camera recovery did not converge");
+
+    state->SetCamera(nullptr);
+    pass.Execute(state, {});
+    require(pass.IsConverged() == husk, "camera removal used the wrong convergence policy");
+}
+
 }
 
 int main()
@@ -112,6 +157,9 @@ int main()
     try {
         testAovRemoval();
         testProductOutputs();
+        testMissingCamera(false, false);
+        testMissingCamera(true, false);
+        testMissingCamera(true, true);
         auto* backend = new Backend;
         HdMoonray_RenderDelegate delegate(backend);
         std::unique_ptr<HdRenderIndex> index(HdRenderIndex::New(&delegate, {}));

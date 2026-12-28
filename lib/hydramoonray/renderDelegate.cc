@@ -57,6 +57,9 @@ HdMoonray_RenderDelegate::HdMoonray_RenderDelegate(Renderer* renderer, HdRenderS
 void
 HdMoonray_RenderDelegate::_constructor()
 {
+    // Both disk and MPlay husk renders identify their stage at delegate creation.
+    mIsHusk = !GetRenderSetting(TfToken("usdFilename")).IsEmpty();
+
     mRenderSettings.addDescriptors(mRenderSettingDescriptors);
     mScene.renderer()->addDescriptors(mRenderSettingDescriptors);
     _PopulateDefaultSettings(mRenderSettingDescriptors);
@@ -183,7 +186,9 @@ VtDictionary
 HdMoonray_RenderDelegate::GetRenderStats() const
 {
     VtDictionary stats;
-    if (mScene.renderer() && mScene.renderer()->isFrameComplete() && mScene.renderer()->hasFailed()) {
+    if (hasMissingOfflineCamera()) {
+        stats["huskErrorStatus"] = 1;
+    } else if (mScene.renderer() && mScene.renderer()->isFrameComplete() && mScene.renderer()->hasFailed()) {
         // Houdini uses this integer to set the husk process exit status.
         static const TfToken huskErrorStatus("huskErrorStatus");
         static const TfToken rpAnn("renderProgressAnnotation");

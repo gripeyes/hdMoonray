@@ -29,6 +29,10 @@ HdMoonray_RenderPass::~HdMoonray_RenderPass()
 bool
 HdMoonray_RenderPass::IsConverged() const
 {
+    if (mWaitingForCamera) {
+        return mRenderDelegate.isHusk();
+    }
+
     // Products are rendered inside _Execute(), which decides if they need rendering again.
     if (mProductRenderComplete) {
         return true;
@@ -131,7 +135,7 @@ HdMoonray_RenderPass::setupSceneVars(HdMoonray_Camera* camera,
     }
 }
 
-// execute a render described by renderPassState and renderTags. Used for interactive rendering.
+// Execute a render into client-owned buffers for viewport or offline rendering.
 // This will be repeatedly called until IsConverged() returns true.
 // It must be careful to avoid triggering a scene update if the values are unchanged, 
 // since that may cause the render to never terminate.
@@ -144,6 +148,19 @@ HdMoonray_RenderPass::execFromRenderPassState(const HdRenderPassStateSharedPtr& 
         showRenderPass(renderPassState, renderTags);
         mShown = true;
     }
+
+    const auto* camera = dynamic_cast<const HdMoonray_Camera*>(renderPassState->GetCamera());
+    const bool isHusk = mRenderDelegate.isHusk();
+    mWaitingForCamera = !camera || (isHusk && camera->GetId().IsEmpty());
+    if (mWaitingForCamera) {
+        mDeferIsConverged = false;
+        if (isHusk && !mRenderDelegate.hasMissingOfflineCamera()) {
+            Logger::error("MoonRay cannot render without an active camera. Set a valid camera on the render settings.");
+            mRenderDelegate.setMissingOfflineCamera(true);
+        }
+        return;
+    }
+    mRenderDelegate.setMissingOfflineCamera(false);
 
     mRenderDelegate.applySettings();
 
@@ -164,14 +181,6 @@ HdMoonray_RenderPass::execFromRenderPassState(const HdRenderPassStateSharedPtr& 
         const GfVec4f& vp = renderPassState->GetViewport();
         imageWidth = vp[2];
         imageHeight = vp[3];
-    }
-
-    const HdMoonray_Camera* camera(dynamic_cast<const HdMoonray_Camera*>(renderPassState->GetCamera()));
-    if (not camera) {
-        Logger::error("RenderPassState without camera is unsupported");
-        // It could the view+proj matricies below and update a fake Camera. But
-        // usdview is not using this.
-        return;
     }
 
     setupSceneVars(const_cast<HdMoonray_Camera*>(camera), imageWidth, imageHeight);
@@ -234,17 +243,41 @@ HdMoonray_RenderPass::execFromRenderSettingsPrim(const HdMoonray_RenderSettings*
     const HdRenderSettings::RenderProducts& products = rsprim->GetRenderProducts();
     if (products.empty()) {
         retireProductOutputs();
+        mRenderDelegate.setMissingOfflineCamera(false);
         mProductRenderComplete = true;
         Logger::error("RenderSettings prim ", rsprim->GetId(), " has no products");
         return;
     }
 
-    for (const HdRenderSettings::RenderProduct& product : products) {
+    // Validate every camera before opening any output for this render settings prim.
+    std::vector<HdMoonray_Camera*> cameras;
+    cameras.reserve(products.size());
+    for (const auto& product : products) {
+        auto* camera = product.cameraPath.IsEmpty() ? nullptr : dynamic_cast<HdMoonray_Camera*>(
+            GetRenderIndex()->GetSprim(HdPrimTypeTokens->camera, product.cameraPath));
+        if (!camera) {
+            retireProductOutputs();
+            if (!mRenderDelegate.hasMissingOfflineCamera()) {
+                Logger::error("MoonRay cannot render product ", product.name,
+                              " without an active camera (camera path: ",
+                              product.cameraPath.IsEmpty() ? "<none>" : product.cameraPath.GetText(),
+                              "). Set a valid camera on the render product or render settings.");
+                mRenderDelegate.setMissingOfflineCamera(true);
+            }
+            mProductRenderComplete = true;
+            return;
+        }
+        cameras.push_back(camera);
+    }
+    mRenderDelegate.setMissingOfflineCamera(false);
+
+    for (size_t i = 0; i < products.size(); ++i) {
+        const auto& product = products[i];
         mRenderDelegate.resetSettingsToDefaults();
         mRenderDelegate.setRenderSettings(rsprim->GetNamespacedSettings());
         mRenderDelegate.setRenderSettings(product.namespacedSettings);
         mRenderDelegate.applySettings();
-        renderProduct(product);
+        renderProduct(product, *cameras[i]);
     }
  
     mProductRenderComplete = true;
@@ -263,7 +296,8 @@ HdMoonray_RenderPass::retireProductOutputs()
 }
 
 void
-HdMoonray_RenderPass::renderProduct(const HdRenderSettings::RenderProduct& product)
+HdMoonray_RenderPass::renderProduct(const HdRenderSettings::RenderProduct& product,
+                                   HdMoonray_Camera& camera)
 {
     // Keep the last product's outputs valid through export and retire them
     // when the next product or viewport render is about to be configured.
@@ -276,17 +310,9 @@ HdMoonray_RenderPass::renderProduct(const HdRenderSettings::RenderProduct& produ
     int imageHeight = product.resolution[1];
     std::cout << "    Resolution: " << imageWidth << "x" << imageHeight << std::endl;
 
-    // camera
-    HdSprim* cameraPrim = GetRenderIndex()->GetSprim(HdPrimTypeTokens->camera, product.cameraPath);
-    HdMoonray_Camera* camera = dynamic_cast<HdMoonray_Camera*>(cameraPrim);
-    if (!camera) {
-        Logger::error("Cannot find camera '", product.cameraPath.GetString(),"'");
-        mProductRenderComplete = true;
-        return;
-    }
-    std::cout << "    Camera: " << camera->GetId() << std::endl;
+    std::cout << "    Camera: " << camera.GetId() << std::endl;
 
-    setupSceneVars(camera, imageWidth, imageHeight);
+    setupSceneVars(&camera, imageWidth, imageHeight);
     
     // aovs
     std::string outputFile = product.name.GetString();
@@ -412,6 +438,7 @@ HdMoonray_RenderPass::_Execute(const HdRenderPassStateSharedPtr& renderPassState
         return;
     }
 
+    mWaitingForCamera = false;
     retireRemovedAovBindings({});
 
     // Offline product renders are one-shot, but any scene or RenderSettings

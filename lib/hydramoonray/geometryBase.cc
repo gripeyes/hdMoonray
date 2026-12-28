@@ -57,7 +57,7 @@ HdMoonray_GeometryBase::createGeometry(HdSceneDelegate *sceneDelegate,
         // is no longer in use. We want to reset all attributes so that sync is correct.
         UpdateGuard guard(renderDelegate, mGeometry);
         mGeometry.resetToDefault();
-        if (!mRestPositions.IsEmpty()) mUserDataChanged = true;
+        if (mUserData.count(sRestAliasKey)) mUserDataChanged = true;
     }
 
     return mGeometry.isValid();
@@ -151,8 +151,12 @@ HdMoonray_GeometryBase::syncPrimitiveAttributes()
     // this is done near the end, so that other sync code can add user data via the
     // function above (e.g.the code to generate cryptomatte ids, which depends on the topology)
     if (mUserDataChanged && supportsUserData()) {
+        const auto explicitRef = mUserData.find(sRefPositionName);
+        const bool hasExplicitRef = isPrimvarUsed(sRefPositionName) &&
+            explicitRef != mUserData.end() && explicitRef->second.isValid();
         MoonrayObjectVector userDatas;
         for (auto& i : mUserData) {
+            if (i.first == sRestAliasKey && (hasExplicitRef || !i.second.isValid())) continue;
             userDatas.append(i.second);
         }
         mGeometry.set("primitive_attributes", userDatas);

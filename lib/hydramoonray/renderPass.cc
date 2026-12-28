@@ -29,9 +29,8 @@ HdMoonray_RenderPass::~HdMoonray_RenderPass()
 bool
 HdMoonray_RenderPass::IsConverged() const
 {
-    if (mWaitingForCamera) {
-        return mRenderDelegate.isHusk();
-    }
+    if (mRenderDelegate.hasMissingOfflineCamera()) return true;
+    if (mWaitingForCamera) return false;
 
     // Products are rendered inside _Execute(), which decides if they need rendering again.
     if (mProductRenderComplete) {
@@ -154,13 +153,11 @@ HdMoonray_RenderPass::execFromRenderPassState(const HdRenderPassStateSharedPtr& 
     mWaitingForCamera = !camera || (isHusk && camera->GetId().IsEmpty());
     if (mWaitingForCamera) {
         mDeferIsConverged = false;
-        if (isHusk && !mRenderDelegate.hasMissingOfflineCamera()) {
+        if (isHusk && mRenderDelegate.reportMissingOfflineCamera()) {
             Logger::error("MoonRay cannot render without an active camera. Set a valid camera on the render settings.");
-            mRenderDelegate.setMissingOfflineCamera(true);
         }
         return;
     }
-    mRenderDelegate.setMissingOfflineCamera(false);
 
     mRenderDelegate.applySettings();
 
@@ -243,7 +240,6 @@ HdMoonray_RenderPass::execFromRenderSettingsPrim(const HdMoonray_RenderSettings*
     const HdRenderSettings::RenderProducts& products = rsprim->GetRenderProducts();
     if (products.empty()) {
         retireProductOutputs();
-        mRenderDelegate.setMissingOfflineCamera(false);
         mProductRenderComplete = true;
         Logger::error("RenderSettings prim ", rsprim->GetId(), " has no products");
         return;
@@ -257,19 +253,17 @@ HdMoonray_RenderPass::execFromRenderSettingsPrim(const HdMoonray_RenderSettings*
             GetRenderIndex()->GetSprim(HdPrimTypeTokens->camera, product.cameraPath));
         if (!camera) {
             retireProductOutputs();
-            if (!mRenderDelegate.hasMissingOfflineCamera()) {
+            if (mRenderDelegate.reportMissingOfflineCamera()) {
                 Logger::error("MoonRay cannot render product ", product.name,
                               " without an active camera (camera path: ",
                               product.cameraPath.IsEmpty() ? "<none>" : product.cameraPath.GetText(),
                               "). Set a valid camera on the render product or render settings.");
-                mRenderDelegate.setMissingOfflineCamera(true);
             }
             mProductRenderComplete = true;
             return;
         }
         cameras.push_back(camera);
     }
-    mRenderDelegate.setMissingOfflineCamera(false);
 
     for (size_t i = 0; i < products.size(); ++i) {
         const auto& product = products[i];
@@ -398,6 +392,9 @@ void
 HdMoonray_RenderPass::_Execute(const HdRenderPassStateSharedPtr& renderPassState,
                                const TfTokenVector& renderTags)
 {
+    // An offline failure is terminal for this delegate, including sibling passes.
+    if (mRenderDelegate.hasMissingOfflineCamera()) return;
+
     HdSceneIndexBaseRefPtr sceneIndex = GetRenderIndex()->GetTerminalSceneIndex();
 
     refreshGeometry();

@@ -93,7 +93,7 @@ public:
     pxr::VtValue sceneScaleSetting() const;
     bool isHusk() const { return mIsHusk; }
     bool hasMissingOfflineCamera() const { return mMissingOfflineCamera.load(); }
-    void setMissingOfflineCamera(bool missing) { mMissingOfflineCamera.store(missing); }
+    bool reportMissingOfflineCamera() { return !mMissingOfflineCamera.exchange(true); }
 
     // Fix for Pixar bug https://github.com/PixarAnimationStudios/USD/issues/801
     bool setRenderTags(pxr::HdRenderIndex* index, const pxr::TfTokenVector&);

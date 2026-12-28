@@ -311,7 +311,8 @@ ArrasSettings::applySettings(const RenderSettings& settings)
     setMaxConnectRetries(settings.get<int>(Tokens->maxConnectRetries));
     const bool useOidn = settings.get<bool>(Tokens->enableOIDN);
     mDenoiseEngine = denoiseEngine(useOidn);
-    setDenoiseMode(settings.get<bool>(Tokens->enableDenoise),
+    // Either the viewport option or the RenderSettings prim, which also reaches husk
+    setDenoiseMode(settings.get<bool>(Tokens->enableDenoise) || settings.getStageDenoise(),
                    useOidn,
                    settings.get<bool>(Tokens->denoiseAlbedoGuiding),
                    settings.get<bool>(Tokens->denoiseNormalGuiding));

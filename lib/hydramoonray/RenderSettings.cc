@@ -184,6 +184,14 @@ RenderSettings::getExecutionMode() const
     return "auto";
 }
 
+bool
+RenderSettings::getStageDenoise() const
+{
+    static const TfToken stageDenoise("denoise");
+    const VtValue val = VtValue::Cast<bool>(mDelegate.GetRenderSetting(stageDenoise));
+    return val.IsHolding<bool>() && val.UncheckedGet<bool>();
+}
+
 void
 RenderSettings::setDeepIdAttributeName(){
     TfToken key = TfToken("sceneVariable:deep_id_attribute_names");

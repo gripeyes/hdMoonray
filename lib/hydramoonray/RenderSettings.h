@@ -40,6 +40,8 @@ public:
     }
 
     std::string getExecutionMode() const;
+    /// moonray:denoise of the RenderSettings prim
+    bool getStageDenoise() const;
     void setDeepIdAttributeName();
 
     // a couple of settings need to be applied before the delegate is even created,

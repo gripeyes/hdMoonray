@@ -264,6 +264,118 @@ void testTemperature(HdMoonray_RenderDelegate& renderer, LightParams& params)
     light.Finalize(renderer.GetRenderParam());
 }
 
+void testShadow(HdMoonray_RenderDelegate& renderer, LightParams& params)
+{
+    const SdfPath id("/fixtures/shadow");
+    HdMoonray_Light light(HdPrimTypeTokens->rectLight, id);
+    const TfToken native("moonray:max_shadow_distance");
+    params.values = {{HdLightTokens->shadowEnable, VtValue(true)},
+                     {HdLightTokens->shadowDistance, VtValue(-1.0f)}};
+    sync(renderer, params, light, light.GetInitialDirtyBitsMask());
+    const auto& object = getLight(renderer, id, "RectLight");
+    const auto distance = [&]() { return object.get<rdl2::Float>("max_shadow_distance"); };
+    require(distance() == 0.0f, "default shadow is not unlimited");
+
+    params.values[HdLightTokens->shadowDistance] = VtValue(3.0f);
+    sync(renderer, params, light);
+    require(distance() == 3.0f, "shadow distance missing");
+
+    params.values[HdLightTokens->shadowEnable] = VtValue(false);
+    sync(renderer, params, light);
+    require(distance() > 0.0f && distance() < 1e-4f, "shadow was not disabled");
+
+    params.values[native] = VtValue(5.0f);
+    sync(renderer, params, light);
+    require(distance() == 5.0f, "native shadow distance did not take precedence");
+
+    params.values.clear();
+    sync(renderer, params, light);
+    require(distance() == 0.0f, "shadow distance was not reset");
+    light.Finalize(renderer.GetRenderParam());
+}
+
+void testLobeMultipliers(HdMoonray_RenderDelegate& renderer, LightParams& params)
+{
+    const SdfPath id("/fixtures/lobeMultipliers");
+    HdMoonray_Light light(HdPrimTypeTokens->rectLight, id);
+    params.values.clear();
+    sync(renderer, params, light, light.GetInitialDirtyBitsMask());
+    const auto& object = getLight(renderer, id, "RectLight");
+    const auto matches = [&](float diffuse, float specular) {
+        return object.get<rdl2::Float>("diffuse_multiplier") == diffuse &&
+               object.get<rdl2::Float>("specular_multiplier") == specular;
+    };
+    require(matches(1.0f, 1.0f), "lobe multipliers are not neutral");
+
+    params.values = {{HdLightTokens->diffuse, VtValue(0.25f)}, {HdLightTokens->specular, VtValue(2.0f)}};
+    sync(renderer, params, light);
+    require(matches(0.25f, 2.0f), "lobe multipliers missing");
+
+    params.values = {{HdLightTokens->shadowColor, VtValue(GfVec3f(0.5f, 0.25f, 0.0f))}};
+    sync(renderer, params, light);
+    require(object.get<rdl2::Rgb>("shadow_color") != rdl2::Rgb(0.0f), "shadow color missing");
+
+    params.values.clear();
+    sync(renderer, params, light);
+    require(matches(1.0f, 1.0f), "lobe multipliers were not reset");
+    require(object.get<rdl2::Rgb>("shadow_color") == rdl2::Rgb(0.0f), "shadow color was not reset");
+    light.Finalize(renderer.GetRenderParam());
+}
+
+void testNearDistance(HdMoonray_RenderDelegate& renderer, LightParams& params)
+{
+    const SdfPath id("/fixtures/nearDistance");
+    HdMoonray_Light light(HdPrimTypeTokens->rectLight, id);
+    const TfToken nearDistance("inputs:moonray:intensity_near_distance");
+    params.values.clear();
+    sync(renderer, params, light, light.GetInitialDirtyBitsMask());
+    auto& object = getLight(renderer, id, "RectLight");
+    const auto filters = [&]() -> const rdl2::SceneObjectVector& {
+        return object.get<rdl2::SceneObjectVector>("light_filters");
+    };
+    require(filters().empty() && !renderer.scene().get(id, "_nearDistance"),
+            "unused near distance created a filter");
+
+    params.values[nearDistance] = VtValue(0.5f);
+    sync(renderer, params, light);
+    require(filters().size() == 1, "near distance filter missing");
+    const rdl2::SceneObject* filter = filters()[0];
+    require(filter->getSceneClass().getName() == "DecayLightFilter" &&
+            filter->get<rdl2::Bool>("on") &&
+            filter->get<rdl2::Float>("intensity_near_distance") == 0.5f &&
+            !filter->get<rdl2::Bool>("falloff_near") && !filter->get<rdl2::Bool>("falloff_far"),
+            "near distance filter has wrong settings");
+
+    params.values[nearDistance] = VtValue(2.0);
+    sync(renderer, params, light);
+    require(filters().size() == 1 && filters()[0] == filter &&
+            filter->get<rdl2::Float>("intensity_near_distance") == 2.0f, "near distance edit did not arrive");
+
+    params.values[nearDistance] = VtValue(0.0f);
+    sync(renderer, params, light);
+    require(filters().empty(), "zero near distance kept the filter");
+
+    params.values[nearDistance] = VtValue(1.0f);
+    sync(renderer, params, light);
+    require(filters().size() == 1, "near distance was not restored");
+    params.values.erase(nearDistance);
+    sync(renderer, params, light);
+    require(filters().empty(), "removed near distance kept the filter");
+
+    params.values[nearDistance] = VtValue(1.0f);
+    sync(renderer, params, light);
+    light.Finalize(renderer.GetRenderParam());
+    require(!filter->get<rdl2::Bool>("on"), "deleted light left its filter on");
+
+    const SdfPath distantId("/fixtures/nearDistanceDistant");
+    HdMoonray_Light distant(HdPrimTypeTokens->distantLight, distantId);
+    sync(renderer, params, distant, distant.GetInitialDirtyBitsMask());
+    require(getLight(renderer, distantId, "DistantLight")
+                .get<rdl2::SceneObjectVector>("light_filters").empty(),
+            "distant light got a near distance");
+    distant.Finalize(renderer.GetRenderParam());
+}
+
 } // namespace
 
 int main()
@@ -279,6 +391,9 @@ int main()
         testIes(renderer, params, HdPrimTypeTokens->sphereLight, "SphereLight");
         testIes(renderer, params, HdPrimTypeTokens->diskLight, "SpotLight", true);
         testTemperature(renderer, params);
+        testShadow(renderer, params);
+        testLobeMultipliers(renderer, params);
+        testNearDistance(renderer, params);
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

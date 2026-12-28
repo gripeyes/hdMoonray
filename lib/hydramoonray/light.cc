@@ -284,6 +284,12 @@ HdMoonray_Light::resetLightObject(HdMoonray_RenderDelegate& renderDelegate)
         instance.set("on", false);
     }
     mInstances.clear();
+    if (mNearDistanceFilter.isValid()) {
+        UpdateGuard filterGuard(renderDelegate, mNearDistanceFilter);
+        mNearDistanceFilter.set("on", false);
+        renderDelegate.scene().releaseCategory(mNearDistanceFilter, FilterCategory, TfToken());
+        mNearDistanceFilter = MoonrayObject();
+    }
     mMoonrayLight = MoonrayObject();
     mLightLinkCategory = pxr::TfToken();
     mShadowLinkCategory = pxr::TfToken();
@@ -368,6 +374,23 @@ HdMoonray_Light::syncParams(const SdfPath& id,
             continue;
         }
 
+        if (attrName == "max_shadow_distance") {
+            // MoonRay has no shadow switch and reads zero as unlimited, so a
+            // light without shadows gets a distance too short to hit anything.
+            constexpr float noShadow = 1e-6f;
+            float distance = 0.0f;
+            val = sceneDelegate->GetLightParamValue(id, HdLightTokens->shadowDistance);
+            if (val.IsHolding<float>()) {
+                distance = std::max(0.0f, val.UncheckedGet<float>()); // Lux default is -1, unlimited
+            }
+            val = sceneDelegate->GetLightParamValue(id, HdLightTokens->shadowEnable);
+            if (val.IsHolding<bool>() && !val.UncheckedGet<bool>()) {
+                distance = noShadow;
+            }
+            (*attrIt).set(distance);
+            continue;
+        }
+
         // The native overrides above take precedence. Clear the previous
         // value when a shaping input is blocked or removed in Solaris.
         if (attrName == "emission_focus" || attrName == "cone_softness") {
@@ -398,6 +421,9 @@ HdMoonray_Light::syncParams(const SdfPath& id,
             { "color", HdLightTokens->color },
             //{ "intensity", HdLightTokens->intensity }, // handled in sync
             { "exposure", HdLightTokens->exposure },
+            { "diffuse_multiplier", HdLightTokens->diffuse },
+            { "specular_multiplier", HdLightTokens->specular },
+            { "shadow_color", HdLightTokens->shadowColor },
             { "radius", HdLightTokens->radius },
             { "normalized", HdLightTokens->normalize },
             { "width", HdLightTokens->width },
@@ -552,6 +578,36 @@ HdMoonray_Light::normalizeScale() const
     return 1.0f;
 }
 
+// The near distance is a light setting for the artist and a DecayLightFilter for
+// MoonRay. Returns a null object if the light does not use it.
+MoonrayObject
+HdMoonray_Light::syncNearDistance(const SdfPath& id,
+                                  HdSceneDelegate* sceneDelegate,
+                                  HdMoonray_RenderDelegate& renderDelegate)
+{
+    float distance = 0.0f;
+    VtValue val = getMoonrayLightParam(id, sceneDelegate, "intensity_near_distance");
+    if (val.Cast<float>().IsHolding<float>()) {
+        distance = val.UncheckedGet<float>();
+    }
+    // Light from infinitely far away has no distance falloff to limit
+    if (!(distance > 0.0f) || mMoonrayLight.className() == "DistantLight" ||
+        mMoonrayLight.className() == "EnvLight") {
+        return MoonrayObject();
+    }
+
+    if (mNearDistanceFilter.isNull()) {
+        mNearDistanceFilter = renderDelegate.scene().createObject("DecayLightFilter", id, "_nearDistance");
+        if (mNearDistanceFilter.isNull()) return MoonrayObject();
+        // An empty category applies the filter to all geometry
+        renderDelegate.scene().setCategory(mNearDistanceFilter, FilterCategory, TfToken());
+    }
+    UpdateGuard guard(renderDelegate, mNearDistanceFilter);
+    mNearDistanceFilter.set("on", true);
+    mNearDistanceFilter.set("intensity_near_distance", distance);
+    return mNearDistanceFilter;
+}
+
 void
 HdMoonray_Light::syncFilterList(const SdfPath& id,
                       HdSceneDelegate *sceneDelegate,
@@ -559,6 +615,10 @@ HdMoonray_Light::syncFilterList(const SdfPath& id,
 {
     VtValue val = sceneDelegate->GetLightParamValue(id, TfToken(HdTokens->filters));
     MoonrayObjectVector filters;
+    MoonrayObject nearDistance = syncNearDistance(id, sceneDelegate, renderDelegate);
+    if (nearDistance.isValid()) {
+        filters.append(nearDistance);
+    }
     if (!val.IsHolding<SdfPathVector>()) {
         mMoonrayLight.set("light_filters",filters);
         return;

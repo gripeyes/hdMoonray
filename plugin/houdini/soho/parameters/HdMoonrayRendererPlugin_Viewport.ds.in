@@ -16,6 +16,22 @@
     parmtag { spare_classtags "render" }
 
     parm {
+        name        "executionMode"
+        label       "Render On"
+        type        string
+        size        1
+        default     { "auto" }
+        help        "Where MoonRay traces rays. GPU also uses the CPU for shading. Auto uses Render On in Render Settings, or the CPU if that is not set."
+        menu {
+            "auto"          "Auto"
+            "xpu"           "GPU + CPU (XPU)"
+            "vectorized"    "CPU (Vectorized)"
+            "scalar"        "CPU (Scalar, for debugging)"
+        }
+        parmtag     { "uiscope" "viewport" }
+    }
+
+    parm {
         name    "sceneVariable_sampling_mode"
         label   "Sampling Mode"
         type    integer
@@ -288,22 +304,6 @@
         default     { 0 }
         parmtag     { "uiscope" "viewport" }
     }
-
-    parm {
-            name        "executionMode"
-            label       "Execution Mode"
-            type        string
-            size        1
-            default     { "auto" }
-            menu        {
-                        "auto"       "auto"
-                        "vectorized"    "vectorized"
-                        "xpu"    "xpu"
-                        "scalar"    "scalar"
-                        }
-            parmtag     { "uiscope" "viewport" }
-        }
-
 
     parm {
         name        "useRemoteHosts"

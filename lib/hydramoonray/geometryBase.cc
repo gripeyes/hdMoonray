@@ -57,6 +57,7 @@ HdMoonray_GeometryBase::createGeometry(HdSceneDelegate *sceneDelegate,
         // is no longer in use. We want to reset all attributes so that sync is correct.
         UpdateGuard guard(renderDelegate, mGeometry);
         mGeometry.resetToDefault();
+        if (!mRestPositions.IsEmpty()) mUserDataChanged = true;
     }
 
     return mGeometry.isValid();

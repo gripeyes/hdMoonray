@@ -294,6 +294,34 @@ void testShadow(HdMoonray_RenderDelegate& renderer, LightParams& params)
     light.Finalize(renderer.GetRenderParam());
 }
 
+void testLobeMultipliers(HdMoonray_RenderDelegate& renderer, LightParams& params)
+{
+    const SdfPath id("/fixtures/lobeMultipliers");
+    HdMoonray_Light light(HdPrimTypeTokens->rectLight, id);
+    params.values.clear();
+    sync(renderer, params, light, light.GetInitialDirtyBitsMask());
+    const auto& object = getLight(renderer, id, "RectLight");
+    const auto matches = [&](float diffuse, float specular) {
+        return object.get<rdl2::Float>("diffuse_multiplier") == diffuse &&
+               object.get<rdl2::Float>("specular_multiplier") == specular;
+    };
+    require(matches(1.0f, 1.0f), "lobe multipliers are not neutral");
+
+    params.values = {{HdLightTokens->diffuse, VtValue(0.25f)}, {HdLightTokens->specular, VtValue(2.0f)}};
+    sync(renderer, params, light);
+    require(matches(0.25f, 2.0f), "lobe multipliers missing");
+
+    params.values = {{HdLightTokens->shadowColor, VtValue(GfVec3f(0.5f, 0.25f, 0.0f))}};
+    sync(renderer, params, light);
+    require(object.get<rdl2::Rgb>("shadow_color") != rdl2::Rgb(0.0f), "shadow color missing");
+
+    params.values.clear();
+    sync(renderer, params, light);
+    require(matches(1.0f, 1.0f), "lobe multipliers were not reset");
+    require(object.get<rdl2::Rgb>("shadow_color") == rdl2::Rgb(0.0f), "shadow color was not reset");
+    light.Finalize(renderer.GetRenderParam());
+}
+
 void testNearDistance(HdMoonray_RenderDelegate& renderer, LightParams& params)
 {
     const SdfPath id("/fixtures/nearDistance");
@@ -364,6 +392,7 @@ int main()
         testIes(renderer, params, HdPrimTypeTokens->diskLight, "SpotLight", true);
         testTemperature(renderer, params);
         testShadow(renderer, params);
+        testLobeMultipliers(renderer, params);
         testNearDistance(renderer, params);
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

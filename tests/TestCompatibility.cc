@@ -42,10 +42,11 @@ void testMaterialXFileColorSpace()
     node.identifier = TfToken("ND_hextiledimage_color3");
     node.parameters[file] = VtValue(SdfAssetPath("paint.tx"));
 
-    const auto makeShader = [&](const TfToken& id, const TfToken& space, const char* filename) {
+    const auto makeShader = [&](const TfToken& id, const TfToken& space, const char* filename,
+                                const char* resolved = "") {
         const auto parameter = HdMaterialNodeParameterSchema::Builder()
             .SetColorSpace(HdRetainedTypedSampledDataSource<TfToken>::New(space))
-            .SetValue(HdRetainedTypedSampledDataSource<SdfAssetPath>::New(SdfAssetPath(filename)))
+            .SetValue(HdRetainedTypedSampledDataSource<SdfAssetPath>::New(SdfAssetPath(filename, resolved)))
             .Build();
         return HdMaterialNodeSchema::Builder()
             .SetNodeIdentifier(HdRetainedTypedSampledDataSource<TfToken>::New(id))
@@ -76,6 +77,9 @@ void testMaterialXFileColorSpace()
     require(from(noOpinion, wrongId).IsEmpty(), "copied file space from a different shader");
     require(from(noOpinion, wrongFile).IsEmpty(), "copied file space from a different asset");
     require(from(noOpinion, wrongPath).IsEmpty(), "matched a different node by basename");
+    node.parameters[file] = VtValue(SdfAssetPath("paint.tx", "/resolved/paint.tx"));
+    const auto differentAsset = network(relative, makeShader(node.identifier, raw, "paint.tx", "/other/paint.tx"));
+    require(from(noOpinion, differentAsset).IsEmpty(), "copied file space across two resolved assets");
 }
 
 void testNativeMaterialXFileColorSpace()

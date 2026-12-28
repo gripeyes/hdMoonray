@@ -165,13 +165,13 @@ materialXFileColorSpace(const HdMaterialSchema& material,
     if (!material.IsDefined() || !useMaterialXFileColorSpace(node.identifier) ||
         input == node.parameters.end() || node.path.IsEmpty()) return {};
 
-    const auto assetName = [](const VtValue& value) -> std::string {
-        if (value.IsHolding<SdfAssetPath>()) return value.UncheckedGet<SdfAssetPath>().GetAssetPath();
-        if (value.IsHolding<std::string>()) return value.UncheckedGet<std::string>();
+    const auto assetPath = [](const VtValue& value) -> SdfAssetPath {
+        if (value.IsHolding<SdfAssetPath>()) return value.UncheckedGet<SdfAssetPath>();
+        if (value.IsHolding<std::string>()) return SdfAssetPath(value.UncheckedGet<std::string>());
         return {};
     };
-    const std::string filename = assetName(input->second);
-    if (filename.empty()) return {};
+    const SdfAssetPath filename = assetPath(input->second);
+    if (filename.GetAssetPath().empty()) return {};
 
     const SdfPath absolute = node.path.MakeAbsolutePath(materialId);
     const TfToken candidates[] = {absolute.MakeRelativePath(materialId).GetToken(), absolute.GetToken()};
@@ -188,7 +188,11 @@ materialXFileColorSpace(const HdMaterialSchema& material,
             const auto parameter = shader.GetParameters().Get(file);
             const auto value = parameter.GetValue();
             const auto space = parameter.GetColorSpace();
-            if (value && space && assetName(value->GetValue(0.f)) == filename) {
+            if (value && space) {
+                const SdfAssetPath candidate = assetPath(value->GetValue(0.f));
+                if (candidate.GetAssetPath() != filename.GetAssetPath()) continue;
+                if (!candidate.GetResolvedPath().empty() && !filename.GetResolvedPath().empty() &&
+                    candidate.GetResolvedPath() != filename.GetResolvedPath()) continue;
                 const TfToken authored = space->GetTypedValue(0.f);
                 if (!authored.IsEmpty()) return authored;
             }

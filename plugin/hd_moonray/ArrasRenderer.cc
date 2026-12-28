@@ -90,7 +90,13 @@ private:
 
 LocalThreadReaper& localThreadReaper()
 {
-    static LocalThreadReaper reaper;
+    // A retired worker may still end its session while the program exits, so the
+    // sessions must be destroyed after the reaper.
+    static LocalThreadReaper& reaper = []() -> LocalThreadReaper& {
+        arras4::sdk::SDK::prepareLocalSessions();
+        static LocalThreadReaper instance;
+        return instance;
+    }();
     return reaper;
 }
 

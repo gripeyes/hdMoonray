@@ -15,6 +15,10 @@
                         ],
                         "primTypeName": "MoonrayLightFilter"
                     },
+                    "MoonrayImplicitSidednessAdapter": {
+                        "bases": ["UsdImagingAPISchemaAdapter"],
+                        "apiSchemaName": ""
+                    },
                     "MoonrayLightAttributesAdapter": {
                         "bases": [
                             "UsdImagingAPISchemaAdapter"

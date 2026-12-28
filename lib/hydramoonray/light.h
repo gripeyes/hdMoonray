@@ -50,6 +50,9 @@ private:
     void syncParams(const pxr::SdfPath& id,
                     pxr::HdSceneDelegate *sceneDelegate,
                     HdMoonray_RenderDelegate& renderDelegate);
+    MoonrayObject syncNearDistance(const pxr::SdfPath& id,
+                                   pxr::HdSceneDelegate* sceneDelegate,
+                                   HdMoonray_RenderDelegate& renderDelegate);
     void syncFilterList(const pxr::SdfPath& id,
                         pxr::HdSceneDelegate *sceneDelegate,
                         HdMoonray_RenderDelegate& renderDelegate);
@@ -65,6 +68,7 @@ private:
     bool mRectToSpotlight;
 
     MoonrayObject mMoonrayLight;
+    MoonrayObject mNearDistanceFilter; // created on first use of intensity_near_distance
     std::vector<MoonrayObject> mInstances; // copies of the light, if it is instanced
 
     bool mOn = false;

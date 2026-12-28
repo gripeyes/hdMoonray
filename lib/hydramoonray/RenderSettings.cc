@@ -166,12 +166,22 @@ void RenderSettings::apply()
 std::string
 RenderSettings::getExecutionMode() const
 {
-    VtValue val = mDelegate.GetRenderSetting(Tokens->executionMode);
-    if (not val.IsEmpty()) {
-        return val.Get<std::string>();
-    } else {
-        return "auto";
+    // The viewport option wins unless it is on "auto". Otherwise use
+    // moonray:execution_mode of the RenderSettings prim, which also reaches husk.
+    static const TfToken stageExecutionMode("execution_mode");
+    for (const TfToken& key : { Tokens->executionMode, stageExecutionMode }) {
+        const VtValue val = mDelegate.GetRenderSetting(key);
+        std::string mode;
+        if (val.IsHolding<std::string>()) {
+            mode = val.UncheckedGet<std::string>();
+        } else if (val.IsHolding<TfToken>()) {
+            mode = val.UncheckedGet<TfToken>().GetString();
+        }
+        if (!mode.empty() && mode != "auto") {
+            return mode;
+        }
     }
+    return "auto";
 }
 
 void

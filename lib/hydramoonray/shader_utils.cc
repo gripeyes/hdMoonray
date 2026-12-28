@@ -12,6 +12,7 @@
 #include <pxr/imaging/hd/materialNodeSchema.h>
 #include <pxr/imaging/hd/materialNodeParameterSchema.h>
 #include <pxr/imaging/hd/renderIndex.h>
+#include <pxr/usd/sdf/assetPath.h>
 
 // turn this on to use a proxy SwitchMaterial for terminals, 
 // so that assignments remain valid even if the material network is modified
@@ -101,19 +102,22 @@ using Connections = std::unordered_map<std::string, SdfPath>;
 // material scene-index schema.  HdMaterialNetworkMap, which this delegate
 // still uses for topology, does not retain that field, so read it alongside
 // the legacy network instead of discarding authored metadata.
+static HdMaterialSchema
+getMaterialSchema(HdSceneDelegate* sceneDelegate, const SdfPath& materialId)
+{
+    if (!sceneDelegate) return HdMaterialSchema(nullptr);
+    const auto sceneIndex = sceneDelegate->GetRenderIndex().GetTerminalSceneIndex();
+    if (!sceneIndex) return HdMaterialSchema(nullptr);
+    return HdMaterialSchema::GetFromParent(sceneIndex->GetPrim(materialId).dataSource);
+}
+
 TfToken
 getNodeParameterColorSpace(HdSceneDelegate* sceneDelegate,
                            const SdfPath& materialId,
                            const SdfPath& nodePath,
                            const TfToken& parameterName)
 {
-    if (!sceneDelegate) return TfToken();
-    HdSceneIndexBaseRefPtr sceneIndex =
-        sceneDelegate->GetRenderIndex().GetTerminalSceneIndex();
-    if (!sceneIndex) return TfToken();
-
-    const HdSceneIndexPrim prim = sceneIndex->GetPrim(materialId);
-    const HdMaterialSchema material = HdMaterialSchema::GetFromParent(prim.dataSource);
+    const auto material = getMaterialSchema(sceneDelegate, materialId);
     if (!material.IsDefined()) return TfToken();
 
     const TfToken candidates[] = {
@@ -150,6 +154,59 @@ useMaterialXFileColorSpace(const TfToken& identifier)
            id.find("ND_hextiledimage_") == 0;
 }
 
+TfToken
+materialXFileColorSpace(const HdMaterialSchema& material,
+                        const SdfPath& materialId,
+                        const HdMaterialNode& node,
+                        const TfToken& preferredContext)
+{
+    static const TfToken file("file");
+    const auto input = node.parameters.find(file);
+    if (!material.IsDefined() || !useMaterialXFileColorSpace(node.identifier) ||
+        input == node.parameters.end() || node.path.IsEmpty()) return {};
+
+    const auto assetName = [](const VtValue& value) -> std::string {
+        if (value.IsHolding<SdfAssetPath>()) return value.UncheckedGet<SdfAssetPath>().GetAssetPath();
+        if (value.IsHolding<std::string>()) return value.UncheckedGet<std::string>();
+        return {};
+    };
+    const std::string filename = assetName(input->second);
+    if (filename.empty()) return {};
+
+    const SdfPath absolute = node.path.MakeAbsolutePath(materialId);
+    const TfToken candidates[] = {absolute.MakeRelativePath(materialId).GetToken(), absolute.GetToken()};
+    auto fromContext = [&](const TfToken& context) -> TfToken {
+        const auto nodes = material.GetMaterialNetwork(context).GetNodes();
+        for (const TfToken& path : candidates) {
+            const auto shader = nodes.Get(path);
+            const auto identifier = shader.GetNodeIdentifier();
+            const auto contextIds = shader.GetRenderContextNodeIdentifiers();
+            const auto contextId = contextIds ? HdTokenDataSource::Cast(contextIds->Get(context)) : nullptr;
+            const auto selectedId = contextId ? contextId : identifier;
+            if (!selectedId || selectedId->GetTypedValue(0.f) != node.identifier) continue;
+
+            const auto parameter = shader.GetParameters().Get(file);
+            const auto value = parameter.GetValue();
+            const auto space = parameter.GetColorSpace();
+            if (value && space && assetName(value->GetValue(0.f)) == filename) {
+                const TfToken authored = space->GetTypedValue(0.f);
+                if (!authored.IsEmpty()) return authored;
+            }
+        }
+        return {};
+    };
+
+    if (const TfToken authored = fromContext(preferredContext); !authored.IsEmpty()) return authored;
+    for (const TfToken& context : material.GetRenderContexts()) {
+        if (context == preferredContext) continue;
+        if (const TfToken authored = fromContext(context); !authored.IsEmpty()) return authored;
+    }
+    if (preferredContext != HdMaterialSchemaTokens->universalRenderContext) {
+        return fromContext(HdMaterialSchemaTokens->universalRenderContext);
+    }
+    return {};
+}
+
 // construct a Moonray shader SceneObject from a HdMaterialNode, and set its parameters
 MoonrayObject
 makeMoonrayShader(
@@ -178,10 +235,8 @@ makeMoonrayShader(
                 (*attrIt).bind(MoonrayObject());
 
                 if (attrName == "source_color_space" && useMaterialXFileColorSpace(node.identifier)) {
-                    const TfToken file("file");
-                    const TfToken space = node.parameters.count(file)
-                        ? getNodeParameterColorSpace(sceneDelegate, materialId, node.path, file)
-                        : TfToken();
+                    const auto space = materialXFileColorSpace(getMaterialSchema(sceneDelegate, materialId),
+                         materialId, node, renderDelegate.GetMaterialNetworkSelector());
                     if (!space.IsEmpty()) {
                         (*attrIt).set(space.GetString());
                         continue;

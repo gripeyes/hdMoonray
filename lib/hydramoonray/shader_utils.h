@@ -6,6 +6,7 @@
 #include "MoonrayObject.h"
 #include <pxr/usd/sdf/path.h>
 #include <pxr/imaging/hd/material.h>
+#include <pxr/imaging/hd/materialSchema.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
 
 namespace hdMoonray {
@@ -15,6 +16,12 @@ class HdMoonray_RenderDelegate;
 // Return the native AttributeMap mode for legacy default-map P/N requests, or
 // -1 when the authored parameters should be used unchanged.
 int reservedAttributeMapMode(const pxr::HdMaterialNode& node);
+
+// Read the file metadata for the image node represented in the legacy network.
+pxr::TfToken materialXFileColorSpace(const pxr::HdMaterialSchema& material,
+                                    const pxr::SdfPath& materialId,
+                                    const pxr::HdMaterialNode& node,
+                                    const pxr::TfToken& preferredContext);
 
 // Get the network for the given terminal from the material resource
 // associated with id, and create corresponding SceneObjects

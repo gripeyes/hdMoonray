@@ -8,7 +8,13 @@
 #include <hydramoonray/renderPass.h>
 #include <hydramoonray/shader_utils.h>
 
+#include <pxr/imaging/hd/materialNodeParameterSchema.h>
+#include <pxr/imaging/hd/materialNodeSchema.h>
+#include <pxr/imaging/hd/retainedDataSource.h>
 #include <pxr/usd/sdf/assetPath.h>
+#include <pxr/usd/usdShade/material.h>
+#include <pxr/usd/usdShade/shader.h>
+#include <pxr/usdImaging/usdImaging/stageSceneIndex.h>
 #include <scene_rdl2/scene/rdl2/SceneContext.h>
 
 #include <cstdlib>
@@ -24,6 +30,107 @@ namespace {
 void require(bool condition, const char* message)
 {
     if (!condition) throw std::runtime_error(message);
+}
+
+void testMaterialXFileColorSpace()
+{
+    const SdfPath materialId("/mat");
+    const TfToken preferred("moonray"), other("mtlx"), file("file");
+    const TfToken empty, raw("raw"), named("srgb_texture");
+    HdMaterialNode node;
+    node.path = SdfPath("nested/paint");
+    node.identifier = TfToken("ND_hextiledimage_color3");
+    node.parameters[file] = VtValue(SdfAssetPath("paint.tx"));
+
+    const auto makeShader = [&](const TfToken& id, const TfToken& space, const char* filename) {
+        const auto parameter = HdMaterialNodeParameterSchema::Builder()
+            .SetColorSpace(HdRetainedTypedSampledDataSource<TfToken>::New(space))
+            .SetValue(HdRetainedTypedSampledDataSource<SdfAssetPath>::New(SdfAssetPath(filename)))
+            .Build();
+        return HdMaterialNodeSchema::Builder()
+            .SetNodeIdentifier(HdRetainedTypedSampledDataSource<TfToken>::New(id))
+            .SetParameters(HdRetainedContainerDataSource::New(file, parameter))
+            .Build();
+    };
+    const auto network = [](const TfToken& path, const HdContainerDataSourceHandle& shader) {
+        return HdMaterialNetworkSchema::Builder()
+            .SetNodes(HdRetainedContainerDataSource::New(path, shader))
+            .Build();
+    };
+    const TfToken relative("nested/paint"), absolute("/mat/nested/paint");
+    const auto from = [&](const HdContainerDataSourceHandle& first,
+                          const HdContainerDataSourceHandle& second) {
+        const HdMaterialSchema schema(HdRetainedContainerDataSource::New(other, second, preferred, first));
+        return materialXFileColorSpace(schema, materialId, node, preferred);
+    };
+    const auto noOpinion = network(relative, makeShader(node.identifier, empty, "paint.tx"));
+    const auto rawFile = network(absolute, makeShader(node.identifier, raw, "paint.tx"));
+    const auto namedFile = network(relative, makeShader(node.identifier, named, "paint.tx"));
+    require(from(noOpinion, rawFile) == raw, "empty context hid authored Raw space");
+    node.path = SdfPath(absolute.GetString());
+    require(from(namedFile, rawFile) == named, "preferred authored MaterialX file space was ignored");
+    require(from(noOpinion, noOpinion).IsEmpty(), "cleared file space reached the shader");
+    const auto wrongId = network(relative, makeShader(TfToken("ND_image_color3"), named, "paint.tx"));
+    const auto wrongFile = network(relative, makeShader(node.identifier, named, "different.exr"));
+    const auto wrongPath = network(TfToken("paint"), makeShader(node.identifier, named, "paint.tx"));
+    require(from(noOpinion, wrongId).IsEmpty(), "copied file space from a different shader");
+    require(from(noOpinion, wrongFile).IsEmpty(), "copied file space from a different asset");
+    require(from(noOpinion, wrongPath).IsEmpty(), "matched a different node by basename");
+}
+
+void testNativeMaterialXFileColorSpace()
+{
+    const auto stage = UsdStage::CreateInMemory();
+    const SdfPath materialId("/mat");
+    const TfToken context("moonray"), file("file");
+    HdMaterialNode node;
+    node.path = SdfPath("/mat/nested/paint");
+    node.identifier = TfToken("ND_hextiledimage_color3");
+    const SdfAssetPath asset("paint.exr");
+    node.parameters[file] = VtValue(asset);
+    const auto material = UsdShadeMaterial::Define(stage, materialId);
+    auto shader = UsdShadeShader::Define(stage, node.path);
+    shader.CreateIdAttr(VtValue(node.identifier));
+    const auto input = shader.CreateInput(file, SdfValueTypeNames->Asset);
+    require(input.Set(asset), "could not author test file");
+    require(material.CreateSurfaceOutput(context).ConnectToSource(
+        shader.CreateOutput(TfToken("out"), SdfValueTypeNames->Color3f)), "could not connect test shader");
+
+    const auto scene = UsdImagingStageSceneIndex::New();
+    scene->SetStage(stage);
+    struct MaterialDirties final : HdSceneIndexObserver {
+        bool dirtied = false;
+        void PrimsAdded(const HdSceneIndexBase&, const AddedPrimEntries&) override {}
+        void PrimsRemoved(const HdSceneIndexBase&, const RemovedPrimEntries&) override {}
+        void PrimsRenamed(const HdSceneIndexBase&, const RenamedPrimEntries&) override {}
+        void PrimsDirtied(const HdSceneIndexBase&, const DirtiedPrimEntries& entries) override
+        {
+            for (const auto& entry : entries) {
+                if (entry.primPath == SdfPath("/mat") &&
+                    entry.dirtyLocators.Intersects(HdMaterialSchema::GetDefaultLocator())) dirtied = true;
+            }
+        }
+    } observer;
+    scene->AddObserver(TfCreateWeakPtr(&observer));
+    const auto read = [&]() {
+        scene->ApplyPendingUpdates();
+        return materialXFileColorSpace(HdMaterialSchema::GetFromParent(scene->GetPrim(materialId).dataSource),
+                                      materialId, node, context);
+    };
+    require(read().IsEmpty(), "absent USD file metadata supplied a color space");
+    observer.dirtied = false;
+    input.GetAttr().SetColorSpace(TfToken("raw"));
+    require(read() == TfToken("raw"), "USD did not carry authored Raw to the MaterialX file");
+    require(observer.dirtied, "setting file color space did not dirty the material");
+    observer.dirtied = false;
+    input.GetAttr().SetColorSpace(TfToken("srgb_texture"));
+    require(read() == TfToken("srgb_texture"), "USD file color space edit was lost");
+    require(observer.dirtied, "changing file color space did not dirty the material");
+    observer.dirtied = false;
+    input.GetAttr().ClearColorSpace();
+    require(read().IsEmpty(), "clearing USD file space retained the previous choice");
+    require(observer.dirtied, "clearing file color space did not dirty the material");
+    scene->RemoveObserver(TfCreateWeakPtr(&observer));
 }
 
 void testExplicitColorConfigRefresh()
@@ -219,6 +326,8 @@ int main()
 {
     try {
         testExplicitColorConfigRefresh();
+        testMaterialXFileColorSpace();
+        testNativeMaterialXFileColorSpace();
         testRenderRoute();
         testBufferedSceneScale();
         testMeshResolution();

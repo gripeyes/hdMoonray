@@ -46,5 +46,5 @@ the desired settings:
     HDMOONRAY_HOSTS=5 enable remote hosts and set count
     HDMOONRAY_LOGLEVEL=5 set remote logging level to N (1 is default, 5 is max)
     HDMOONRAY_DISABLE_LIGHTING=1 Turn off all the lights (and turn on the default dome light)
-    HDMOONRAY_DOUBLESIDED=1 Make all geometry doublesided unless moonray:side_type=1
+    HDMOONRAY_DOUBLESIDED=0 Hide back faces unless the geometry is doubleSided. On by default. moonray:side_type=1 hides them per object
 

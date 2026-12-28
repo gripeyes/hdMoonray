@@ -120,8 +120,7 @@ private:
     void primvarUserData(pxr::HdSceneDelegate* sceneDelegate,
                          HdMoonray_RenderDelegate& renderDelegate,
                          const pxr::TfToken& name, const pxr::VtValue& value,
-                         const pxr::HdInterpolation& interp, const pxr::TfToken& role,
-                         const pxr::TfToken& storageKey = pxr::TfToken());
+                         const pxr::HdInterpolation& interp, const pxr::TfToken& role);
 
     // set a Vec3f attribute from a primvar with possible motion blur
     void setVec3fPrimvarMb(pxr::HdSceneDelegate* sceneDelegate,
@@ -148,9 +147,9 @@ private:
     // to detect whether a primvar was removed.
     std::set<pxr::TfToken> mAppliedPrimvars;
 
-    // Keep the unconverted positions in case ref_P is removed while rest is clean.
-    pxr::VtValue mRestPositions;
-    pxr::HdInterpolation mRestInterpolation = pxr::HdInterpolationConstant;
+    static const pxr::TfToken sRefPositionName;
+    // Reserve separate cache storage for reference positions derived from rest.
+    static const pxr::TfToken sRestAliasKey;
 
     // All UserData objects associated with this geometry 
     std::map<pxr::TfToken, MoonrayObject> mUserData;

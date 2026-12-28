@@ -26,9 +26,6 @@ namespace {
     constexpr unsigned int INIT_SAMPLES = 3; // initial number of time samples we will request for motion blur.
 
     const TfToken restName("rest");
-    const TfToken refPositionName("ref_P");
-    // An internal key keeps cached alias storage distinct from authored ref_P.
-    const TfToken restAliasKey("_restAsRefP");
 
     // filter primvars by name, to remove excessive "junk" primvars
     // return true if primvar should be ignored
@@ -143,6 +140,9 @@ namespace {
 
 namespace hdMoonray {
 
+const TfToken HdMoonray_GeometryBase::sRefPositionName("ref_P");
+const TfToken HdMoonray_GeometryBase::sRestAliasKey("_restAsRefP");
+
 void 
 HdMoonray_GeometryBase::syncPrimvars(HdSceneDelegate *sceneDelegate,
                             HdMoonray_RenderDelegate& renderDelegate,
@@ -154,8 +154,6 @@ HdMoonray_GeometryBase::syncPrimvars(HdSceneDelegate *sceneDelegate,
     //
     // mGeometry should be non-null and have an active UpdateGuard
     const SdfPath& id = rprim.GetId();
-    const bool hadRefPosition = isPrimvarUsed(refPositionName);
-    const bool hadRestPositions = !mRestPositions.IsEmpty();
 
     // primId is not a primvar, but we treat it as one because it creates an
     // RDL UserData object
@@ -225,7 +223,7 @@ HdMoonray_GeometryBase::syncPrimvars(HdSceneDelegate *sceneDelegate,
                     const VtValue value = rprim.GetPrimvar(sceneDelegate, pv.name);
                     // A blocked opinion can leave a descriptor without a value.
                     // Treat it like removal so syncAttributes sees the fallback.
-                    if (value.IsEmpty() && (pv.name == refPositionName ||
+                    if (value.IsEmpty() && (pv.name == sRefPositionName ||
                                             TfStringStartsWith(pv.name.GetString(), "moonray:"))) {
                         removedPrimvars.insert(pv.name);
                         continue;
@@ -252,18 +250,6 @@ HdMoonray_GeometryBase::syncPrimvars(HdSceneDelegate *sceneDelegate,
         }
         primvarChanged(sceneDelegate, renderDelegate, name, VtValue(),
                        HdInterpolation::HdInterpolationConstant, TfToken());
-    }
-
-    // Apply the alias after resolving authored and computed primvars and removals.
-    if ((hadRestPositions || !mRestPositions.IsEmpty()) &&
-        (hadRefPosition != isPrimvarUsed(refPositionName) || removedPrimvars.count(restName) ||
-         HdChangeTracker::IsPrimvarDirty(*dirtyBits, id, restName))) {
-        if (!isPrimvarUsed(refPositionName) && !mRestPositions.IsEmpty()) {
-            primvarUserData(nullptr, renderDelegate, refPositionName, mRestPositions,
-                            mRestInterpolation, HdPrimvarRoleTokens->point, restAliasKey);
-        } else if (mUserData.erase(restAliasKey)) {
-            mUserDataChanged = true;
-        }
     }
 }
 
@@ -309,12 +295,6 @@ HdMoonray_GeometryBase::primvarChanged(HdSceneDelegate *sceneDelegate,
 
     // otherwise, primvar generates a corresponding UserData object
     if (supportsUserData()) {
-        if (name == restName) {
-            const bool hasPositions = value.IsHolding<GfVec3f>() ||
-                (value.IsHolding<VtVec3fArray>() && !value.UncheckedGet<VtVec3fArray>().empty());
-            mRestPositions = hasPositions ? value : VtValue();
-            mRestInterpolation = interp;
-        }
         // HDM-400 : normals conventionally use name "normal" in Moonray, vs "normals" in Hydra. In general, we might assume that the user has to
         // supply the correct primvar name for the renderer, but the Hydra primvar "normals" originates from a non-primvar attribute in the
         // UsdGeom schemas, so it makes sense to translate "normals" to "normal" in this particular case..
@@ -389,27 +369,44 @@ HdMoonray_GeometryBase::primvarUserData(HdSceneDelegate* sceneDelegate,
                                const TfToken& name,
                                const VtValue& value,
                                const HdInterpolation& interp,
-                               const TfToken& role,
-                               const TfToken& storageKey)
+                               const TfToken& role)
 {
-    // a primvar presumed to represent user data has been added, changed or removed
-    const TfToken& key = storageKey.IsEmpty() ? name : storageKey;
+    const auto getUserData = [&](const TfToken& key) -> MoonrayObject& {
+        auto& userData = mUserData[key];
+        if (userData.isNull()) {
+            const std::string suffix = ".primvars:" + key.GetString();
+            userData = renderDelegate.scene().createObject("UserData", getId(), suffix);
+            mUserDataChanged = true;
+        }
+        return userData;
+    };
+
+    // Keep a raw position copy while an explicit ref_P takes precedence.
+    if (name == restName) {
+        const bool hasPositions = value.IsHolding<GfVec3f>() ||
+            (value.IsHolding<VtVec3fArray>() && !value.UncheckedGet<VtVec3fArray>().empty());
+        if (hasPositions) {
+            auto& alias = getUserData(sRestAliasKey);
+            if (alias.isValid()) {
+                UpdateGuard guard(renderDelegate, alias);
+                setUserDataInterpolation(alias, interp);
+                alias.setData(sRefPositionName.GetString(), value, HdPrimvarRoleTokens->point);
+            }
+        } else if (mUserData.erase(sRestAliasKey)) {
+            mUserDataChanged = true;
+        }
+    }
 
     if (value.IsEmpty()) {
         // indicates primvar was removed, so we should remove user data
-       mUserData.erase(key);
+       mUserData.erase(name);
        // cannot delete actual RDL object...
        mUserDataChanged = true;
        return;
     }
 
     // create UserData object if it doesn't already exist
-    auto& userData = mUserData[key];
-    if (userData.isNull()) {
-        std::string suffix = ".primvars:" + key.GetString();
-        userData = renderDelegate.scene().createObject("UserData", getId(), suffix);
-        mUserDataChanged = true;
-    }
+    auto& userData = getUserData(name);
 
     // store the primvar values into the UserData object
     UpdateGuard guard(renderDelegate, userData);

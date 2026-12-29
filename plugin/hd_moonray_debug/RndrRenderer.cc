@@ -24,6 +24,8 @@ PXR_NAMESPACE_USING_DIRECTIVE
 TF_DEFINE_PRIVATE_TOKENS(Tokens,
     (enableDenoise)
     (enableOIDN)
+    (denoiseAlbedoGuiding)
+    (denoiseNormalGuiding)
 );
 
 namespace hdMoonray {
@@ -45,9 +47,16 @@ renderOutputIndex(const moonray::rndr::RenderContext& context, scene_rdl2::rdl2:
 
 // The film activity starts again with every frame, so include the frame.
 unsigned
-pictureNumber(const DirectEngine::Session& session, const moonray::rndr::RenderContext& context)
+pictureNumber(unsigned frame, const moonray::rndr::RenderContext& context)
 {
-    return session.frame * 0x9e3779b1u + context.getFilmActivity();
+    return frame * 0x9e3779b1u + context.getFilmActivity();
+}
+
+int
+guideAovIndex(const moonray::rndr::RenderOutputDriver& driver, int outputIndex)
+{
+    if (outputIndex < 0 || driver.getNumberOfChannels(outputIndex) != 3) return -1;
+    return driver.getAovBuffer(outputIndex);
 }
 
 }
@@ -72,6 +81,7 @@ RndrRenderer::allocate(MoonrayOutput output, PixelData& pd, const PixelSize& req
     if (pd.mData) {
         // don't resize any existing buffer
     } else if (output.isBeauty() && request.mChannels == 4) {
+        std::lock_guard<std::mutex> guard(mBeautyMutex);
         mRenderBuffer.init(request.mWidth, request.mHeight);
         mRenderBuffer.clear();
         pd.mChannels = 4;
@@ -83,7 +93,7 @@ RndrRenderer::allocate(MoonrayOutput output, PixelData& pd, const PixelSize& req
         if (output.cryptomatteLayer() >= 0) {
             pd.mChannels = 4;
         } else if (output.isValid()) {
-            DirectEngine::get().withPicture(*mSession, [&](const moonray::rndr::RenderContext& context) {
+            DirectEngine::get().withPicture(*mSession, [&](const moonray::rndr::RenderContext& context, unsigned) {
                 const int index = renderOutputIndex(context, output.renderOutput());
                 if (index >= 0) pd.mChannels = context.getRenderOutputDriver()->getNumberOfChannels(index);
                 return false; // no picture was shown
@@ -104,22 +114,15 @@ RndrRenderer::allocate(MoonrayOutput output, PixelData& pd, const PixelSize& req
 bool
 RndrRenderer::resolve(MoonrayOutput output, PixelData& pd, bool forceUpdate)
 {
-    if (mDenoise && output.isBeauty()) return resolveDenoised(pd, forceUpdate);
+    if (output.isBeauty()) {
+        std::lock_guard<std::mutex> guard(mBeautyMutex);
+        if (mDenoise) return resolveDenoised(pd, forceUpdate);
+        return resolveBeauty(pd, forceUpdate);
+    }
 
-    // While a frame is prepared the host keeps showing its last picture.
-    return DirectEngine::get().withPicture(*mSession, [&](const moonray::rndr::RenderContext& context) {
-        const unsigned activity = pictureNumber(*mSession, context);
+    return DirectEngine::get().withPicture(*mSession, [&](const moonray::rndr::RenderContext& context, unsigned frame) {
+        const unsigned activity = pictureNumber(frame, context);
         if (!forceUpdate && activity == pd.filmActivity) return false;
-
-        if (output.isBeauty()) {
-            context.snapshotRenderBuffer(&mRenderBuffer, true, true, /* usePrimaryAov */ false);
-            pd.mChannels = 4;
-            pd.mWidth = mRenderBuffer.getWidth();
-            pd.mHeight = mRenderBuffer.getHeight();
-            pd.mData = mRenderBuffer.getData();
-            pd.filmActivity = activity;
-            return true;
-        }
 
         if (output.cryptomatteLayer() >= 0) {
             if (!context.snapshotCryptomatte(&pd.vpb, output.cryptomatteLayer())) return false;
@@ -166,7 +169,7 @@ RndrRenderer::resolve(MoonrayOutput output, PixelData& pd, bool forceUpdate)
 bool
 RndrRenderer::writeDeep()
 {
-    DirectEngine::get().withPicture(*mSession, [&](const moonray::rndr::RenderContext& context) {
+    DirectEngine::get().withPicture(*mSession, [&](const moonray::rndr::RenderContext& context, unsigned) {
         const auto* driver = context.getRenderOutputDriver();
         const auto* deep = context.getDeepBuffer();
         if (!deep) {
@@ -181,6 +184,23 @@ RndrRenderer::writeDeep()
 }
 
 bool
+RndrRenderer::resolveBeauty(PixelData& pd, bool forceUpdate)
+{
+    // While a frame is prepared the host keeps showing its last picture.
+    return DirectEngine::get().withPicture(*mSession, [&](const moonray::rndr::RenderContext& context, unsigned frame) {
+        const unsigned activity = pictureNumber(frame, context);
+        if (!forceUpdate && activity == pd.filmActivity) return false;
+        context.snapshotRenderBuffer(&mRenderBuffer, true, true, /* usePrimaryAov */ false);
+        pd.mChannels = 4;
+        pd.mWidth = mRenderBuffer.getWidth();
+        pd.mHeight = mRenderBuffer.getHeight();
+        pd.mData = mRenderBuffer.getData();
+        pd.filmActivity = activity;
+        return true;
+    });
+}
+
+bool
 RndrRenderer::resolveDenoised(PixelData& pd, bool force)
 {
     // The host does not ask again after the last picture, so wait for that one. All others are
@@ -190,6 +210,11 @@ RndrRenderer::resolveDenoised(PixelData& pd, bool force)
 
     const auto finishTask = [&] {
         const std::string error = mDenoiseTask.get();
+        std::lock_guard<std::mutex> guard(DirectEngine::get().mutex());
+        if (mDenoiseFrame != mSession->frame || mSession->state == State::FAILED) {
+            if (!error.empty()) mDenoiser.reset();
+            return;
+        }
         if (!error.empty()) {
             Logger::error("Denoising failed and is now off: ", error);
             mDenoiser.reset();
@@ -200,28 +225,60 @@ RndrRenderer::resolveDenoised(PixelData& pd, bool force)
         pd.mWidth = mRenderBuffer.getWidth();
         pd.mHeight = mRenderBuffer.getHeight();
         pd.mData = mRenderBuffer.getData();
-        // Never the number of a plain picture, so that turning denoising off shows that one
-        pd.filmActivity = ~mDenoiseActivity;
+        pd.filmActivity = mDenoiseActivity;
         changed = true;
     };
 
     const auto startTask = [&] {
+        bool useAlbedo = false;
+        bool useNormals = false;
         const bool snapshot = DirectEngine::get().withPicture(*mSession,
-                [&](const moonray::rndr::RenderContext& context) {
-            const unsigned activity = pictureNumber(*mSession, context);
-            if (!force && ~activity == pd.filmActivity) return false;
+                [&](const moonray::rndr::RenderContext& context, unsigned frame) {
+            // An even revision offset keeps this distinct from the raw picture of the same film.
+            const unsigned activity = ~pictureNumber(frame, context) + mDenoiseRevision * 0x9e3779b0u;
+            if (!force && activity == pd.filmActivity) return false;
             context.snapshotRenderBuffer(&mDenoiseBuffer, true, true, /* usePrimaryAov */ false);
+            const auto* driver = context.getRenderOutputDriver();
+            if (driver && (mDenoiseAlbedo || mDenoiseNormal)) {
+                const int normal = mDenoiseNormal ? guideAovIndex(*driver, driver->getDenoiserNormalInput()) : -1;
+                // OIDN's beauty filter needs albedo whenever it uses normals.
+                const int albedo = mDenoiseAlbedo || normal >= 0 ?
+                    guideAovIndex(*driver, driver->getDenoiserAlbedoInput()) : -1;
+                if (albedo >= 0) {
+                    context.snapshotAovBuffer(&mAlbedoGuide, albedo, true, true);
+                    useAlbedo = mAlbedoGuide && mAlbedoGuide.getWidth() == mDenoiseBuffer.getWidth() &&
+                                mAlbedoGuide.getHeight() == mDenoiseBuffer.getHeight();
+                }
+                if (useAlbedo && normal >= 0) {
+                    context.snapshotAovBuffer(&mNormalGuide, normal, true, true);
+                    useNormals = mNormalGuide && mNormalGuide.getWidth() == mDenoiseBuffer.getWidth() &&
+                                 mNormalGuide.getHeight() == mDenoiseBuffer.getHeight();
+                }
+            }
+            if (!useAlbedo) mAlbedoGuide.cleanUp();
+            if (!useNormals) mNormalGuide.cleanUp();
+            mDenoiseFrame = frame;
             mDenoiseActivity = activity;
             return true;
         });
         if (snapshot) {
-            mDenoiseTask = std::async(std::launch::async, [this] { return denoise(mDenoiseBuffer); });
+            mDenoiseTask = std::async(std::launch::async,
+                [this, useAlbedo, useNormals] { return denoise(useAlbedo, useNormals); });
         }
         return snapshot;
     };
 
     if (mDenoiseTask.valid()) {
-        if (!last && mDenoiseTask.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
+        if (!last && mDenoiseTask.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            // A new edit can arrive before the previous filter completes.
+            // Show the current film while the obsolete task owns its snapshot.
+            bool obsolete;
+            {
+                std::lock_guard<std::mutex> guard(DirectEngine::get().mutex());
+                obsolete = mDenoiseFrame != mSession->frame;
+            }
+            return obsolete && resolveBeauty(pd, false);
+        }
         finishTask();
     }
     if (mDenoise && startTask() && last) finishTask();
@@ -229,19 +286,22 @@ RndrRenderer::resolveDenoised(PixelData& pd, bool force)
 }
 
 std::string
-RndrRenderer::denoise(scene_rdl2::fb_util::RenderBuffer& buffer)
+RndrRenderer::denoise(bool useAlbedo, bool useNormals)
 {
     using moonray::denoiser::Denoiser;
-    const int width = buffer.getWidth();
-    const int height = buffer.getHeight();
+    const int width = mDenoiseBuffer.getWidth();
+    const int height = mDenoiseBuffer.getHeight();
     std::string error;
-    if (!mDenoiser || mDenoiser->imageWidth() != width || mDenoiser->imageHeight() != height) {
+    if (!mDenoiser || mDenoiser->imageWidth() != width || mDenoiser->imageHeight() != height ||
+        mDenoiser->useAlbedo() != useAlbedo || mDenoiser->useNormals() != useNormals) {
         mDenoiser = std::make_unique<Denoiser>(moonray::denoiser::OPEN_IMAGE_DENOISE, width, height,
-                                               /* useAlbedo */ false, /* useNormals */ false, &error);
+                                               useAlbedo, useNormals, &error);
     }
     if (error.empty()) {
-        float* const pixels = reinterpret_cast<float*>(buffer.getData());
-        mDenoiser->denoise(pixels, nullptr, nullptr, pixels, &error);
+        float* const pixels = reinterpret_cast<float*>(mDenoiseBuffer.getData());
+        const float* albedo = useAlbedo ? reinterpret_cast<const float*>(mAlbedoGuide.getData()) : nullptr;
+        const float* normals = useNormals ? reinterpret_cast<const float*>(mNormalGuide.getData()) : nullptr;
+        mDenoiser->denoise(pixels, albedo, normals, pixels, &error);
     }
     return error;
 }
@@ -250,6 +310,8 @@ void
 RndrRenderer::deallocate(MoonrayOutput output, PixelData& pd)
 {
     if (output.isBeauty()) {
+        std::lock_guard<std::mutex> guard(mBeautyMutex);
+        mDenoiseFrame = 0;
         mRenderBuffer.cleanUp();
     } else {
         // free other buffers that may have been allocated:
@@ -269,18 +331,34 @@ RndrRenderer::addDescriptors(HdRenderSettingDescriptorList& descriptors) const
                             VtValue(getEnv("HDMOONRAY_ENABLE_DENOISE", false)) });
     descriptors.push_back({ "Enable OIDN", Tokens->enableOIDN,
                             VtValue(getEnv("HDMOONRAY_ENABLE_DENOISE_OIDN", false)) });
+    descriptors.push_back({ "Denoise Albedo Guiding", Tokens->denoiseAlbedoGuiding,
+                            VtValue(getEnv("HDMOONRAY_DENOISE_ALBEDO_GUIDING", false)) });
+    descriptors.push_back({ "Denoise Normal Guiding", Tokens->denoiseNormalGuiding,
+                            VtValue(getEnv("HDMOONRAY_DENOISE_NORMAL_GUIDING", false)) });
 }
 
 void
 RndrRenderer::applySettings(const RenderSettings& settings)
 {
     setExecMode(settings.getExecutionMode());
-    mDenoise = settings.get<bool>(Tokens->enableDenoise) || settings.get<bool>(Tokens->enableOIDN)
-               || settings.getStageDenoise();
+    const bool denoise = settings.get<bool>(Tokens->enableDenoise) || settings.get<bool>(Tokens->enableOIDN)
+                         || settings.getStageDenoise();
+    const bool albedo = denoise && settings.get<bool>(Tokens->denoiseAlbedoGuiding);
+    const bool normal = denoise && settings.get<bool>(Tokens->denoiseNormalGuiding);
+    std::lock_guard<std::mutex> guard(mBeautyMutex);
+    if (denoise == mDenoise && albedo == mDenoiseAlbedo && normal == mDenoiseNormal) return;
+    mDenoise = denoise;
+    mDenoiseAlbedo = albedo;
+    mDenoiseNormal = normal;
+    ++mDenoiseRevision;
+    mDenoiseFrame = 0;
+    mUpdateActive = true; // Allow Hydra to resolve a new picture even when the frame already finished.
     if (!mDenoise) {
         if (mDenoiseTask.valid()) mDenoiseTask.get();
         mDenoiser.reset();
         mDenoiseBuffer.cleanUp();
+        mAlbedoGuide.cleanUp();
+        mNormalGuide.cleanUp();
     }
 }
 
@@ -327,7 +405,7 @@ RndrRenderer::getProgress() const
     if (state == State::COMPLETE) return 1.f;
     float progress = 0.f;
     if (state == State::RENDERING) {
-        DirectEngine::get().withPicture(*mSession, [&](const moonray::rndr::RenderContext& context) {
+        DirectEngine::get().withPicture(*mSession, [&](const moonray::rndr::RenderContext& context, unsigned) {
             progress = context.getFrameProgressFraction(nullptr, nullptr);
             return false; // no picture was shown
         });

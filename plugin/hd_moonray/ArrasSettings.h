@@ -47,7 +47,7 @@ private:
     bool mLocalMode = true;
     int mLogLevel = 1;
     int mHostCount = 1;
-    float mMaxFps = 12;
+    float mMaxFps = 24;
     int mLocalReservedCores = 1;
     bool mReconnectTrigger = false;
     bool mReconnectRequired = false;

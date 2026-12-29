@@ -335,9 +335,9 @@
         label       "Max FPS"
         type        float
         size        1
-        default     { 12.0 }
-        range       { 1! 30 }
-        help        "Rate at which updates are sent"
+        default     { 24.0 }
+        range       { 1! 60 }
+        help        "Most pictures per second. More is smoother while you drag lights or the camera, but the finished picture takes a little longer."
         parmtag     { "uiscope" "viewport" }
     }
 //arras}

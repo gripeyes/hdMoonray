@@ -153,6 +153,7 @@ HdMoonray_RenderPass::execFromRenderPassState(const HdRenderPassStateSharedPtr& 
     mWaitingForCamera = !camera || (isHusk && camera->GetId().IsEmpty());
     if (mWaitingForCamera) {
         mDeferIsConverged = false;
+        mRenderDelegate.renderer().suspendUpdate();
         if (isHusk && mRenderDelegate.reportMissingOfflineCamera()) {
             Logger::error("MoonRay cannot render without an active camera. Set a valid camera on the render settings.");
         }

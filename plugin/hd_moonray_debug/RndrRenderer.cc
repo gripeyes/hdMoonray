@@ -11,87 +11,62 @@
 #include <moonray/rendering/mcrt_common/ExecutionMode.h>
 #include <moonray/rendering/rndr/RenderContext.h>
 #include <moonray/rendering/rndr/RenderOutputDriver.h>
-#include <moonray/rendering/rndr/RenderProgressEstimation.h>
 
-#include <iostream>
-
-//#define DEBUG_MSG
+using scene_rdl2::logging::Logger;
 
 namespace hdMoonray {
 
-RndrRenderer::RndrRenderer(uint32_t numThreads)
-{
-#   ifdef DEBUG_MSG
-    std::cerr << ">> RndrRenderer.cc RndrRenderer()\n";
-#   endif // end DEBUG_MSG
-
-    // std::cout << "new RndrRenderer" << std::endl;
-    mRenderOptions.reset(new moonray::rndr::RenderOptions);
-
-    // we use 1 less than the default number of threads chosen by moonray,
-    // to allow the app to run...
-    // may want to use std::thread::hardware_concurrency() - 1 for Houdini setting?
-    if (numThreads == 0) numThreads = mRenderOptions->getThreads() - 1;
-    mRenderOptions->setThreads(numThreads);
-    mRenderOptions->setRenderMode(moonray::rndr::RenderMode::PROGRESSIVE); // BATCH, PROGRESS_CHECKPOINT
-    //mRenderOptions->setFps(1.0f);
-    //mRenderOptions->setDesiredExecutionMode(scene_rdl2::mcrt_common::ExecutionMode::AUTO);
-    static std::once_flag onceFlag;
-    std::call_once(onceFlag, [this](){ moonray::rndr::initGlobalDriver(*mRenderOptions); });
-
-    mRenderContext.reset(new moonray::rndr::RenderContext(*mRenderOptions));
-    mSceneContext = &mRenderContext->getSceneContext();
-}
-
-RndrRenderer::~RndrRenderer()
-{
-#   ifdef DEBUG_MSG
-    std::cerr << ">> RndrRenderer.cc ~RndrRenderer()\n";
-#   endif // end DEBUG_MSG
-
-    invalidateAllTextureResources(); // cause textures to reload if run again
-}
+namespace {
 
 int
-RndrRenderer::renderOutputIndex(scene_rdl2::rdl2::RenderOutput* ro) const
+renderOutputIndex(const moonray::rndr::RenderContext& context, scene_rdl2::rdl2::RenderOutput* ro)
 {
-#   ifdef DEBUG_MSG
-    std::cerr << ">> RndrRenderer.cc renderOutputIndex()\n";
-#   endif // end DEBUG_MSG
-
-    const auto *rod = mRenderContext->getRenderOutputDriver();
+    const auto* rod = context.getRenderOutputDriver();
+    if (!rod) return -1;
     const int numRenderOutputs = rod->getNumberOfRenderOutputs();
     for (int index = 0; index < numRenderOutputs; ++index) {
-        if (ro == rod->getRenderOutput(index))
-            return index;
+        if (ro == rod->getRenderOutput(index)) return index;
     }
     return -1; // result of bad lpe or other error
 }
 
+}
+
+RndrRenderer::RndrRenderer(uint32_t numThreads)
+    : mSession(DirectEngine::open(numThreads))
+{
+    mSceneContext = &mSession->context->getSceneContext();
+}
+
+RndrRenderer::~RndrRenderer()
+{
+    // Cause textures to reload if run again. Nothing may render while they are removed.
+    invalidateAllTextureResources();
+    DirectEngine::close(mSession);
+}
 
 // Due to problems with Hydra, the RenderOutput may be null, in which case the request must
 // be used to get the type and size of the buffer.
 bool
 RndrRenderer::allocate(MoonrayOutput output, PixelData& pd, const PixelSize& request)
 {
-#   ifdef DEBUG_MSG
-    std::cerr << ">> RndrRenderer.cc allocate()\n";
-#   endif // end DEBUG_MSG
-
     if (pd.mData) {
         // don't resize any existing buffer
-        mResized = true;
     } else if (output.isBeauty() && request.mChannels == 4) {
-        renderBuffer.init(request.mWidth, request.mHeight);
+        mRenderBuffer.init(request.mWidth, request.mHeight);
+        mRenderBuffer.clear();
         pd.mChannels = 4;
         pd.mWidth = request.mWidth;
         pd.mHeight = request.mHeight;
-        pd.mData = renderBuffer.getData();
+        pd.mData = mRenderBuffer.getData();
     } else {
         pd.mChannels = request.mChannels;
         if (output.isValid()) {
-            int index = renderOutputIndex(output.renderOutput());
-            if (index >= 0) pd.mChannels = mRenderContext->getRenderOutputDriver()->getNumberOfChannels(index);
+            DirectEngine::get().withPicture(*mSession, [&](const moonray::rndr::RenderContext& context) {
+                const int index = renderOutputIndex(context, output.renderOutput());
+                if (index >= 0) pd.mChannels = context.getRenderOutputDriver()->getNumberOfChannels(index);
+                return false; // no picture was shown
+            });
         }
         pd.mWidth = request.mWidth;
         pd.mHeight = request.mHeight;
@@ -99,136 +74,77 @@ RndrRenderer::allocate(MoonrayOutput output, PixelData& pd, const PixelSize& req
             scene_rdl2::fb_util::VariablePixelBuffer::Format(
                 scene_rdl2::fb_util::VariablePixelBuffer::FLOAT + pd.mChannels - 1),
             pd.mWidth, pd.mHeight);
+        pd.vpb.clear();
         pd.mData = pd.vpb.getData();
     }
     return true;
 }
 
-
-// HDM-183: It appears when Houdini wants to update the scene it will not call Sync()
-// (which calls beginUpdate) until it is able to start a process on every tbb thread.
-// This won't happen as long as the renderer is using a thread and thus it blocks
-// until the render finishes.
-//
-// However while stuck it does a tight loop requesting the image buffers (and not
-// showing them to the user). This detects it asking for the same image buffer
-// twice without doing the isFrameCompleted test, and seems to reliably indicate
-// that Houdini is stuck. It then calls stopFrame so the threads exit and Houdini
-// can get started again.
-static bool setPrevRo = false;
-static scene_rdl2::rdl2::RenderOutput* prevRo = nullptr;
-
-// warning: multithreaded
 bool
 RndrRenderer::resolve(MoonrayOutput output, PixelData& pd, bool forceUpdate)
 {
-#   ifdef DEBUG_MSG
-    std::cerr << ">> RndrRenderer.cc resolve()\n";
-#   endif // end DEBUG_MSG
+    // While a frame is prepared the host keeps showing its last picture.
+    return DirectEngine::get().withPicture(*mSession, [&](const moonray::rndr::RenderContext& context) {
+        // The film activity starts again with every frame, so include the frame.
+        const unsigned activity = mSession->frame * 0x9e3779b1u + context.getFilmActivity();
+        if (!forceUpdate && activity == pd.filmActivity) return false;
 
-    //std::cout << "RndrRenderer::resolve " << (moro ? moro.objectName() : "beauty") << std::endl;
-
-    scene_rdl2::rdl2::RenderOutput* ro = output.renderOutput();
-    if (isHoudini() && not mUpdateActive) { // HDM-183 detect Houdini-18 hanging
-        if (not setPrevRo) {
-            setPrevRo = true;
-            prevRo = ro;
-        } else if (ro == prevRo) {
-            std::lock_guard<std::mutex> guard(mMutex);
-            stopFrame();
-            setPrevRo = false;
+        if (output.isBeauty()) {
+            context.snapshotRenderBuffer(&mRenderBuffer, true, true, /* usePrimaryAov */ false);
+            pd.mChannels = 4;
+            pd.mWidth = mRenderBuffer.getWidth();
+            pd.mHeight = mRenderBuffer.getHeight();
+            pd.mData = mRenderBuffer.getData();
+            pd.filmActivity = activity;
+            return true;
         }
-    }
 
-    if (mFailure) return false;
+        const int index = renderOutputIndex(context, output.renderOutput());
+        if (index < 0) return false;
+        const auto* rod = context.getRenderOutputDriver();
 
-    if (not mRenderContext->isFrameReadyForDisplay()) {
-        // tiles can have garbage in them before isFrameReadyForDisplay, avoid showing it
-        if (mResized) return false; // resized array is always bad
-        // if render has been stopped show it anyway, so animation works:
-        if (not mUpdateActive && not mPaused) return false;
-    }
-    // see if no change since last time
-    unsigned n = mRenderContext->getFilmActivity();
-    unsigned oldN = pd.filmActivity;
-    if (mFrameComplete) {
-        // In order to figure out the render image update condition by film activity for re-render context,
-        // we have to reset pd.filmActivity parameter at beginning of re-render because the
-        // filmActivity inside renderContext is automatically reset to 0 when re-render is started.
-        // However, I could not find reasonable places to do so.
-        // One of the alternative ideas is reset pd.filmActivity in advance if the render is completed.
-        pd.filmActivity = 0;    // reset
-    } else {
-        pd.filmActivity = n;
-    }
-    if (!forceUpdate && n == oldN) {
-        return false; // render image is not updated.
-    }
+        // read other buffers needed to perform snapshot
+        if (rod->requiresRenderBuffer(index)) {
+            context.snapshotRenderBuffer(&mPrimaryAovBuffer, true, true, /* usePrimaryAov */ true);
+        }
+        if (rod->requiresHeatMap(index)) {
+            context.snapshotHeatMapBuffer(&mHeatMapBuffer, true, true);
+        }
+        if (rod->requiresWeightBuffer(index)) {
+            context.snapshotWeightBuffer(&mWeightBuffer, true, true);
+        }
+        if (rod->requiresRenderBufferOdd(index)) {
+            context.snapshotRenderBufferOdd(&mRenderBufferOdd, true, true);
+        }
+        context.snapshotRenderBuffer(&mBeautyBuffer, true, true, /* usePrimaryAov */ false);
 
-    mResized = false;
-
-    if (output.isBeauty()) {
-        mRenderContext->snapshotRenderBuffer(&renderBuffer, true, true, /* usePrimaryAov */false);
-        pd.mChannels = 4;
-        pd.mWidth = renderBuffer.getWidth();
-        pd.mHeight = renderBuffer.getHeight();
-        pd.mData = renderBuffer.getData();
+        context.snapshotRenderOutput(
+            &pd.vpb, index,
+            &mPrimaryAovBuffer, &mBeautyBuffer, &mHeatMapBuffer, &mWeightBuffer, &mRenderBufferOdd,
+            true, true);
+        pd.mChannels = unsigned(pd.vpb.getFormat()) - unsigned(scene_rdl2::fb_util::VariablePixelBuffer::FLOAT) + 1;
+        pd.mWidth = pd.vpb.getWidth();
+        pd.mHeight = pd.vpb.getHeight();
+        pd.mData = pd.vpb.getData();
+        pd.filmActivity = activity;
         return true;
-    }
-
-    int index = renderOutputIndex(ro);
-    if (index < 0) return false;
-    const auto *rod = mRenderContext->getRenderOutputDriver();
-
-    // read other buffers needed to perform snapshot
-    if (rod->requiresRenderBuffer(index)) {
-        //std::cout << "RenderOutput " << ro->getName() << " needs RenderBuffer\n";
-        mRenderContext->snapshotRenderBuffer(&renderBuffer, true, true, /* usePrimaryAov */ true);
-    }
-    if (rod->requiresHeatMap(index)) {
-        //std::cout << "RenderOutput " << ro->getName() << " needs HeapMap\n";
-        mRenderContext->snapshotHeatMapBuffer(&heatMapBuffer, true, true);
-    }
-    if (rod->requiresWeightBuffer(index)) {
-        //std::cout << "RenderOutput " << ro->getName() << " needs WeightBuffer\n";
-        mRenderContext->snapshotWeightBuffer(&weightBuffer, true, true);
-    }
-    if (rod->requiresRenderBufferOdd(index)) {
-        //std::cout << "RenderOutput " << ro->getName() << " needs RenderBufferOdd\n";
-        mRenderContext->snapshotRenderBufferOdd(&renderBufferOdd, true, true);
-    }
-
-    mRenderContext->snapshotRenderBuffer(&beautyBuffer, true, true, /* usePrimaryAov */ false);
-
-    mRenderContext->snapshotRenderOutput(
-        &pd.vpb, index,
-        &renderBuffer, &beautyBuffer, &heatMapBuffer, &weightBuffer, &renderBufferOdd,
-        true, true);
-    pd.mChannels = unsigned(pd.vpb.getFormat()) - unsigned(scene_rdl2::fb_util::VariablePixelBuffer::FLOAT) + 1;
-    pd.mWidth = pd.vpb.getWidth();
-    pd.mHeight = pd.vpb.getHeight();
-    pd.mData = pd.vpb.getData();
-    return true;
+    });
 }
-
 
 void
 RndrRenderer::deallocate(MoonrayOutput output, PixelData& pd)
 {
-#   ifdef DEBUG_MSG
-    std::cerr << ">> RndrRenderer.cc deallocate()\n";
-#   endif // end DEBUG_MSG
-
     if (output.isBeauty()) {
-        renderBuffer.cleanUp();
+        mRenderBuffer.cleanUp();
     } else {
         // free other buffers that may have been allocated:
-        heatMapBuffer.cleanUp();
-        weightBuffer.cleanUp();
-        renderBufferOdd.cleanUp();
+        mPrimaryAovBuffer.cleanUp();
+        mBeautyBuffer.cleanUp();
+        mHeatMapBuffer.cleanUp();
+        mWeightBuffer.cleanUp();
+        mRenderBufferOdd.cleanUp();
     }
 }
-
 
 void
 RndrRenderer::applySettings(const RenderSettings& settings)
@@ -237,10 +153,30 @@ RndrRenderer::applySettings(const RenderSettings& settings)
 }
 
 void
+RndrRenderer::setExecMode(const std::string& mode)
+{
+    using moonray::mcrt_common::ExecutionMode;
+    if (mExecMode == mode) return;
+    ExecutionMode value;
+    if (mode == "auto") value = ExecutionMode::AUTO;
+    else if (mode == "vectorized") value = ExecutionMode::VECTORIZED;
+    else if (mode == "scalar") value = ExecutionMode::SCALAR;
+    else if (mode == "xpu") value = ExecutionMode::XPU;
+    else {
+        Logger::error("Invalid execution mode ", mode);
+        return;
+    }
+    beginUpdate(); // the next frame uses the new mode
+    mSession->options->setDesiredExecutionMode(value);
+    mExecMode = mode;
+}
+
+void
 RndrRenderer::invalidateAllTextureResources()
 {
+    beginUpdate();
     try {
-        mRenderContext->invalidateAllTextureResources();
+        mSession->context->invalidateAllTextureResources();
     } catch (const std::exception &e) {
         // ignore "No Attribute named 'positive x texture'"
         Logger::warn(e.what());
@@ -250,174 +186,92 @@ RndrRenderer::invalidateAllTextureResources()
 void
 RndrRenderer::restartRenderer()
 {
-    // currently not supported in this mode
+    // There is no process to replace. Start the frame again with fresh textures.
+    invalidateAllTextureResources();
 }
-
-static std::chrono::steady_clock::time_point startTime = std::chrono::steady_clock::time_point::min();
 
 float
 RndrRenderer::getProgress() const
 {
-#   ifdef DEBUG_MSG
-    std::cerr << ">> RndrRenderer.cc getProgress()\n";
-#   endif // end DEBUG_MSG
-
-    return mRenderContext->getFrameProgressFraction(nullptr, nullptr);
+    const State state = DirectEngine::get().poll(*mSession);
+    if (state == State::COMPLETE) return 1.f;
+    float progress = 0.f;
+    if (state == State::RENDERING) {
+        DirectEngine::get().withPicture(*mSession, [&](const moonray::rndr::RenderContext& context) {
+            progress = context.getFrameProgressFraction(nullptr, nullptr);
+            return false; // no picture was shown
+        });
+    }
+    return progress;
 }
 
 float
 RndrRenderer::getElapsedSeconds() const
 {
-#   ifdef DEBUG_MSG
-    std::cerr << ">> RndrRenderer.cc getElapsedSeconds()\n";
-#   endif // end DEBUG_MSG
-
-    std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
-    std::chrono::duration<float> d(now - startTime);
-    return d.count();
+    std::lock_guard<std::mutex> guard(DirectEngine::get().mutex());
+    if (mSession->frame == 0) return 0.f;
+    return std::chrono::duration<float>(DirectEngine::Clock::now() - mSession->startTime).count();
 }
 
-
-void
-RndrRenderer::setExecMode(std::string mode)
-{   
-    if (mExecMode == mode) return;
-    if (mode ==  "auto"){
-        mRenderOptions->setDesiredExecutionMode(moonray::mcrt_common::ExecutionMode::AUTO);
-        mExecMode = mode;
-    }
-    else if (mode == "vectorized"){
-        mRenderOptions->setDesiredExecutionMode(moonray::mcrt_common::ExecutionMode::VECTORIZED);
-        mExecMode = mode;
-    }
-    else if (mode == "scalar"){
-        mRenderOptions->setDesiredExecutionMode(moonray::mcrt_common::ExecutionMode::SCALAR);
-        mExecMode = mode;
-    }
-    else if (mode == "xpu"){
-        mRenderOptions->setDesiredExecutionMode(moonray::mcrt_common::ExecutionMode::XPU);
-        mExecMode = mode;
-    } else {
-        std::cerr<< "Invalid Execution Mode " <<std::endl;
-    }
-}
-
-// This is not thread safe, caller must hold mMutex
-void
-RndrRenderer::stopFrame() const
-{
-    if (mRenderContext->isFrameRendering()) // stopFrame will abort() if this is false
-        mRenderContext->stopFrame();
-}
-
-// warning: multithreaded: Almost all the methods appear to be done by the same thread,
-// however beginUpdate() may be done by a different thread. A mutex must be used
-// around any parts where a simultaneous beginUpdate() would be bad.
+// This can be called by several threads of the host at the same time. None may return before
+// rendering has stopped.
 void
 RndrRenderer::beginUpdate()
 {
-#   ifdef DEBUG_MSG
-    std::cerr << ">> RndrRenderer.cc beginUpdate()\n";
-#   endif // end DEBUG_MSG
-
-    if (not mUpdateActive) {
-        std::lock_guard<std::mutex> guard(mMutex);
-        if (not mUpdateActive) {
-            stopFrame();
-            mUpdateActive = true;
-            mFrameComplete = false;
-        }
-    }
+    if (mEditing) return;
+    DirectEngine::get().beginEdit(*mSession);
+    mPending = true;
+    mEditing = true;
 }
 
 void
 RndrRenderer::endUpdate()
 {
-    if (mUpdateActive && !mPaused) {
-#       ifdef DEBUG_MSG
-        std::cerr << ">> RndrRenderer.cc endUpdate()\n";
-#       endif // end DEBUG_MSG
+    if (!isUpdateActive()) return;
+    DirectEngine::get().endEdit(*mSession, /* render */ true);
+    mEditing = false;
+    mPending = false;
+}
 
-        std::lock_guard<std::mutex> guard(mMutex);
-        if (mUpdateActive && !mPaused) {
-            // std::cout << "endUpdate\n";
-            mUpdateActive = false;
-            mRenderContext->setSceneUpdated();
-            if (not mRenderContext->isInitialized()) {
-                std::stringstream initmessages; // dummy
-                mRenderContext->initialize(initmessages);
-            }
-            try {
-#               ifdef DEBUG_MSG
-                std::cerr << ">> RndrRenderer.cc     before call mRenderContext->startFrame() <<<<<<<<<<<<<<\n";
-#               endif // end DEBUG_MSG
-                mRenderContext->startFrame();
-#               ifdef DEBUG_MSG
-                std::cerr << ">> RndrRenderer.cc     after call mRenderContext->startFrame() <<<<<<<<<<<<<<<<\n";
-#               endif // end DEBUG_MSG
-                mFailure = false;
-            } catch (const std::exception &e) {
-                mFailure = true;
-                Logger::error(e.what());
-            }
-            startTime = std::chrono::steady_clock::now();
-        }
-    }
+void
+RndrRenderer::suspendUpdate()
+{
+    if (!mEditing) return;
+    DirectEngine::get().endEdit(*mSession, /* render */ false);
+    mEditing = false;
 }
 
 void
 RndrRenderer::pause()
 {
-#   ifdef DEBUG_MSG
-    std::cerr << ">> RndrRenderer.cc pause()\n";
-#   endif // end DEBUG_MSG
-
-    std::lock_guard<std::mutex> guard(mMutex);
     mPaused = true;
-    stopFrame();
+    DirectEngine::get().setPaused(*mSession, true);
 }
 
 void
 RndrRenderer::resume()
 {
-#   ifdef DEBUG_MSG
-    std::cerr << ">> RndrRenderer.cc resume()\n";
-#   endif // end DEBUG_MSG
-
-    std::lock_guard<std::mutex> guard(mMutex);
     mPaused = false;
-    if (not mFrameComplete) mUpdateActive = true; // endUpdate() will restart the render
+    DirectEngine::get().setPaused(*mSession, false);
 }
 
 bool
 RndrRenderer::isFrameComplete() const
 {
-#   ifdef DEBUG_MSG
-    std::cerr << ">> RndrRenderer.cc isFrameComplete()\n";
-
-    unsigned tmpFilmActivity = mRenderContext->getFilmActivity();
-    char frameCompleteFlag = mRenderContext->isFrameComplete() ? 't' : 'f';
-    char frameReadyForDisplay = mRenderContext->isFrameReadyForDisplay() ? 't' : 'f';
-#   endif // end DEBUG_MSG
-
-    setPrevRo = false; // HDM-183: detect Houdini is not "stuck"
-    if (not mFrameComplete && not mUpdateActive) {
-        std::lock_guard<std::mutex> guard(mMutex);
-        if (not mUpdateActive && mRenderContext->isFrameComplete()) {
-            mFrameComplete = true;
-            stopFrame();
-        }
+    if (isUpdateActive()) return false;
+    const State state = DirectEngine::get().poll(*mSession);
+    // Report the status in the viewport from the thread that reads it.
+    {
+        std::lock_guard<std::mutex> guard(DirectEngine::get().mutex());
+        const_cast<RndrRenderer*>(this)->setStatusString(mSession->status);
     }
+    return state == State::COMPLETE || state == State::FAILED;
+}
 
-#   ifdef DEBUG_MSG
-    if (!frameReadyForDisplay && frameCompleteFlag) {
-        std::cerr << (mFrameComplete ? 'I' : 'i') << tmpFilmActivity
-                  << ": display:" << frameReadyForDisplay
-                  << " complete:" << frameCompleteFlag << '\n';
-    }
-#   endif // end DEBUG_MSG
-
-    return mFrameComplete;
+bool
+RndrRenderer::hasFailed() const
+{
+    return DirectEngine::get().poll(*mSession) == State::FAILED;
 }
 
 }

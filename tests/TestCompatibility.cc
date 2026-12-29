@@ -261,10 +261,17 @@ void testRenderRoute()
 
 void testMeshResolution()
 {
-    require(meshResolutionForDisplayStyle(true, 8) == 1.0f,
+    require(meshResolutionForDisplayStyle(true, 8, 100) == 1.0f,
             "polygon display refinement changed displacement resolution");
-    require(meshResolutionForDisplayStyle(false, 8) == 256.0f,
-            "subdivision display refinement lost its existing resolution");
+    require(meshResolutionForDisplayStyle(false, 8, 1) == 256.0f,
+            "a single face lost its requested refinement");
+    require(meshResolutionForDisplayStyle(false, 2, 1000) == 4.0f,
+            "moderate refinement changed");
+    require(meshResolutionForDisplayStyle(false, 8, 100) == 32.0f,
+            "refinement of a sphere is not limited");
+    require(meshResolutionForDisplayStyle(false, 8, 1000000) == 2.0f &&
+            meshResolutionForDisplayStyle(false, 0, 1000000) == 1.0f,
+            "dense subdivision meshes have the wrong resolution");
 }
 
 void testBufferedSceneScale()

@@ -19,6 +19,7 @@
 #include "MurmurHash3.h"
 #include "tokens.h"
 
+#include <algorithm>
 #include <pxr/base/gf/vec2f.h>
 #include <pxr/imaging/hd/meshUtil.h>
 #include <pxr/imaging/pxOsd/tokens.h>
@@ -68,9 +69,15 @@ const std::string rdlAttrUvList("uv_list");
 namespace hdMoonray {
 
 float
-meshResolutionForDisplayStyle(bool polygons, int refineLevel)
+meshResolutionForDisplayStyle(bool polygons, int refineLevel, size_t faceCount)
 {
-    return polygons ? 1.0f : float(1 << refineLevel);
+    if (polygons) return 1.0f;
+    // husk asks for level 8 unless told otherwise, 65536 quads per face. Clients mean
+    // "as smooth as useful", so halve the edge rate until the mesh fits the budget.
+    constexpr size_t maxQuads = size_t(1) << 18;
+    size_t resolution = size_t(1) << std::clamp(refineLevel, 0, 8);
+    while (resolution > 2 && faceCount * resolution * resolution > maxQuads) resolution /= 2;
+    return static_cast<float>(resolution);
 }
 
 HdMoonray_Mesh::HdMoonray_Mesh(SdfPath const& id) :
@@ -234,7 +241,7 @@ HdMoonray_Mesh::syncSubdivScheme(const HdMeshTopology& topology,
         // enormous displacement tessellation (for example 256 subdivisions
         // per edge on an already dense mesh). Polygon meshes stay at their
         // native resolution unless moonray:mesh_resolution is authored.
-        float rdlResolution = meshResolutionForDisplayStyle(polygons, refineLevel);
+        float rdlResolution = meshResolutionForDisplayStyle(polygons, refineLevel, topology.GetNumFaces());
         rdlResolution = clampMeshResolution(rdlResolution, renderDelegate);
         mGeometry.set(rdlAttrMeshResolution, rdlResolution);
     }

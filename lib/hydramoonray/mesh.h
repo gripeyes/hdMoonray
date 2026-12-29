@@ -10,7 +10,8 @@ namespace hdMoonray {
 
 // Hydra display refinement applies only to subdivision surfaces. Polygon
 // displacement resolution is controlled by an explicit MoonRay primvar.
-float meshResolutionForDisplayStyle(bool polygons, int refineLevel);
+// Small meshes get the requested refinement, larger ones less.
+float meshResolutionForDisplayStyle(bool polygons, int refineLevel, size_t faceCount);
 
 class HdMoonray_Mesh final : public pxr::HdMesh, public HdMoonray_GeometryBase
 {

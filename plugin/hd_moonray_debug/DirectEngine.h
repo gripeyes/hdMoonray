@@ -73,6 +73,7 @@ public:
         bool shown = false;     ///< a picture of the current frame was copied
         unsigned frame = 0;     ///< counts started frames
         Clock::time_point wantedTime{}, startTime{};
+        Clock::time_point readyTime{};  ///< first picture of the frame, if an edit already waits
         std::string status;
     };
 

@@ -39,6 +39,7 @@ public:
 
     bool allocate(MoonrayOutput, PixelData&, const PixelSize&) override;
     bool resolve(MoonrayOutput, PixelData&,bool force=false) override;
+    bool writeDeep() override;
     void deallocate(MoonrayOutput, PixelData&) override;
 
     void addDescriptors(pxr::HdRenderSettingDescriptorList&) const override;

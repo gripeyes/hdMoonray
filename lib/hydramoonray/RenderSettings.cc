@@ -199,7 +199,7 @@ RenderSettings::setDeepIdAttributeName(){
     VtValue val = mDelegate.GetRenderSetting(key);
     if (val.IsHolding<pxr::VtArray<std::string>>()) {
         pxr::VtArray<std::string> names = val.UncheckedGet<pxr::VtArray<std::string>>();
-        mDelegate.options().setDeepIdAttrName(names.front());
+        mDelegate.options().setDeepIdAttrName(names.empty() ? std::string() : names.front());
     }
 }
 

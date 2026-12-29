@@ -24,6 +24,9 @@ constexpr std::chrono::milliseconds sRedrawTime(15);
 // A frame has this long to show its first picture before the next edit replaces it. Without it
 // nothing would be shown while a value is dragged quickly.
 constexpr std::chrono::milliseconds sFirstPictureTime(500);
+// Then the host has this long to copy it. A preparation that takes longer than the time between
+// two edits would otherwise lead to pictures that nobody sees.
+constexpr std::chrono::milliseconds sCopyTime(50);
 constexpr std::chrono::milliseconds sPollTime(10);
 
 std::mutex gEngineMutex;            // creation and shutdown
@@ -160,11 +163,20 @@ void
 DirectEngine::stopActive(Lock& lock, bool finished)
 {
     const std::shared_ptr<Session> session = mActive;
+    const auto since = [](Clock::time_point from) {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - from).count();
+    };
+    const auto rendered = since(session->startTime);
+    const auto waited = session->readyTime == Clock::time_point{} ? 0 : since(session->readyTime);
+    const bool shown = session->shown;
+    const auto stopping = Clock::now();
     lock.unlock();
     {
         std::lock_guard<std::mutex> film(mFilmMutex);
         session->context->stopFrame();
     }
+    Logger::info("Frame ", session->frame, " rendered for ", rendered, " ms, ", waited, " ms of them with a picture, ",
+                 shown ? "shown" : "not shown", ", stopped in ", since(stopping), " ms");
     lock.lock();
     mRendering = false;
     if (session->update) return;    // already waits for its next frame
@@ -201,6 +213,7 @@ DirectEngine::start(Lock& lock, const std::shared_ptr<Session>& session)
     mPreparing = true;
     session->state = Session::State::PREPARING;
     session->shown = false;
+    session->readyTime = {};
     ++session->frame;
     std::unique_ptr<Update> update = std::move(session->update);
     lock.unlock();
@@ -317,11 +330,14 @@ DirectEngine::run()
                 mWake.wait_until(lock, deadline);
                 continue;
             }
-            if (mRendering && mActive == session && !session->shown &&
-                !session->context->isFrameReadyForDisplay() &&
-                Clock::now() < session->startTime + sFirstPictureTime) {
-                mWake.wait_for(lock, std::chrono::milliseconds(1));
-                continue;
+            if (mRendering && mActive == session && !session->shown) {
+                const auto now = Clock::now();
+                const bool ready = session->context->isFrameReadyForDisplay();
+                if (ready && session->readyTime == Clock::time_point{}) session->readyTime = now;
+                if (now < (ready ? session->readyTime + sCopyTime : session->startTime + sFirstPictureTime)) {
+                    mWake.wait_for(lock, std::chrono::milliseconds(1));
+                    continue;
+                }
             }
             // Another session may want its turn once this one has stopped.
             if (mRendering) stopActive(lock, false);

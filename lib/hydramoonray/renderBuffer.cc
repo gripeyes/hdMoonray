@@ -222,7 +222,7 @@ HdMoonray_RenderBuffer::Resolve()
         mFormat = HdFormatFloat32Vec4;
 
         // alpha compositing over background color must be done by delegate
-        if (clearValue[3] > 0.0f) {
+        if (clearValue[3] > 0.0f && mRenderVar.renderOutput().cryptomatteLayer() < 0) {
             const size_t count = mPixelData.mWidth * mPixelData.mHeight;
             typedef float v4sf __attribute__ ((vector_size (16)));
             v4sf* buffer = reinterpret_cast<v4sf*>(mPixelData.mData);

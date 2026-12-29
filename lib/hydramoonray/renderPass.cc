@@ -52,6 +52,12 @@ HdMoonray_RenderPass::IsConverged() const
         return true;
     } else {
         mDeferIsConverged = mRenderDelegate.renderer().isFrameComplete();
+        if (mDeferIsConverged && !mDeepOutputs.empty() && !mDeepWritten) {
+            mDeepWritten = true;
+            if (!mRenderDelegate.renderer().hasFailed() && !mRenderDelegate.renderer().writeDeep()) {
+                Logger::error("Deep images need the direct renderer. None was written.");
+            }
+        }
         return false;
     }
 }
@@ -198,9 +204,11 @@ HdMoonray_RenderPass::execFromRenderPassState(const HdRenderPassStateSharedPtr& 
         }
     }
     retireRemovedAovBindings(std::move(boundBufferIds));
+    syncDeepProducts();
 
     if (mRenderDelegate.renderer().isUpdateActive()) {      
         mDeferIsConverged = false;
+        mDeepWritten = false;
     }
     mRenderDelegate.renderer().endUpdate();
 
@@ -213,6 +221,42 @@ HdMoonray_RenderPass::execFromRenderPassState(const HdRenderPassStateSharedPtr& 
                                    rdlOutput,
                                    false, // deltas
                                    true); // skip defaults
+        }
+    }
+}
+
+void
+HdMoonray_RenderPass::syncDeepProducts()
+{
+    static const TfToken key("delegateRenderProducts"), deep("moonray:deep");
+    const VtValue products = mRenderDelegate.isHusk() ? mRenderDelegate.GetRenderSetting(key) : VtValue();
+    if (products == mDeepProducts) return;
+    mDeepProducts = products;
+
+    mRenderDelegate.scene().beginUpdate();
+    for (auto& output : mDeepOutputs) output.finalize();
+    mDeepOutputs.clear();
+    if (!products.IsHolding<VtArray<HdRenderSettingsMap>>()) return;
+
+    size_t index = 0;
+    for (const HdRenderSettingsMap& product : products.UncheckedGet<VtArray<HdRenderSettingsMap>>()) {
+        const auto find = [&](const char* name) {
+            const auto it = product.find(TfToken(name));
+            return it == product.end() ? VtValue() : it->second;
+        };
+        if (find("productType").GetWithDefault<TfToken>() != deep) continue;
+        const VtValue name = find("productName"), variables = find("orderedVars");
+        const std::string file = name.IsHolding<TfToken>() ? name.UncheckedGet<TfToken>().GetString()
+                                                           : name.GetWithDefault<std::string>();
+        if (file.empty() || !variables.IsHolding<VtArray<HdRenderSettingsMap>>()) {
+            Logger::error("A deep render product needs a file name and render variables");
+            continue;
+        }
+        const std::string prefix = "/_outputs/deep/" + std::to_string(index++) + "/";
+        size_t layer = 0;
+        for (const auto& variable : variables.UncheckedGet<VtArray<HdRenderSettingsMap>>()) {
+            mDeepOutputs.emplace_back();
+            mDeepOutputs.back().setDeep(variable, file, prefix + std::to_string(layer++) + "/", &mRenderDelegate);
         }
     }
 }

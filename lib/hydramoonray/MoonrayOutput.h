@@ -31,8 +31,14 @@ public:
     bool isBeauty() const { return mRenderOutput == nullptr; }
 
     void setAsPrimvar(const std::string& pvName, pxr::HdFormat format);
-    void setAsCryptomatte();
+    /// A picture of the ranks 2 * layer and 2 * layer + 1, as id, coverage, id, coverage
+    void setAsCryptomatte(int layer);
+    /// -1 for any other output
+    int cryptomatteLayer() const { return mCryptomatteLayer; }
     void setAsDepth();
+    void setAsBeauty();
+    /// Part of a deep image that MoonRay writes itself
+    void setDeep();
     void setAsNormal();
     void setAsSt();
     void setAsLpe(const std::string& lpeName);
@@ -51,6 +57,7 @@ public:
 
 private:
     scene_rdl2::rdl2::RenderOutput* mRenderOutput;
+    int mCryptomatteLayer = -1;
 };
 
 } // namespace hdMoonray

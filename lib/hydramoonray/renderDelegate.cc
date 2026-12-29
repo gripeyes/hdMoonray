@@ -9,6 +9,7 @@
 #include "MoonrayLightFilter.h"
 #include "material.h"
 #include "mesh.h"
+#include "MurmurHash3.h"
 #include "points.h"
 #include "procedural.h"
 #include "renderBuffer.h"
@@ -23,7 +24,9 @@
 #include <pxr/base/gf/vec2f.h>
 
 #include <iostream>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 using namespace pxr;
 
@@ -209,8 +212,45 @@ HdMoonray_RenderDelegate::GetRenderStats() const
         if (!status.empty()) {
             stats[rpAnn] = status;
         }
+    } else {
+        addCryptomatteStats(stats);
     }
     return stats;
+}
+
+void
+HdMoonray_RenderDelegate::addCryptomatteName(const std::string& name, float id)
+{
+    std::lock_guard<std::mutex> lock(mCryptomatteMutex);
+    mCryptomatteNames[name] = id;
+}
+
+// husk writes these into the image, where compositors look for them
+void
+HdMoonray_RenderDelegate::addCryptomatteStats(VtDictionary& stats) const
+{
+    if (!mCryptomatte) return;
+    const auto hex = [](float id) {
+        uint32_t bits;
+        std::memcpy(&bits, &id, sizeof(bits));
+        char text[9];
+        std::snprintf(text, sizeof(text), "%08x", bits);
+        return std::string(text);
+    };
+    std::string manifest; // JSON. Prim and part names have nothing to escape
+    {
+        std::lock_guard<std::mutex> lock(mCryptomatteMutex);
+        for (const auto& [name, id] : mCryptomatteNames) {
+            manifest += (manifest.empty() ? "{\"" : ",\"") + name + "\":\"" + hex(id) + "\"";
+        }
+    }
+    manifest += manifest.empty() ? "{}" : "}";
+    const std::string layer = HdMoonrayTokens->cryptomatte.GetString();
+    const std::string key = "cryptomatte/" + hex(MurmurHash3_to_float(layer.c_str())).substr(0, 7) + "/";
+    stats[key + "name"] = layer;
+    stats[key + "hash"] = std::string("MurmurHash3_32");
+    stats[key + "conversion"] = std::string("uint32_to_float32");
+    stats[key + "manifest"] = manifest;
 }
 
 bool

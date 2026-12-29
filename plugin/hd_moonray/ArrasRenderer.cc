@@ -771,6 +771,13 @@ ArrasRenderer::allocate(MoonrayOutput, PixelData& pd, const PixelSize& request)
 bool
 ArrasRenderer::resolve(MoonrayOutput output, PixelData& pd, bool forceUpdate)
 {
+    // The messages from the other process have no place for the ids of a pixel
+    if (output.cryptomatteLayer() >= 0) {
+        static std::once_flag once;
+        std::call_once(once, [] { Logger::warn("Cryptomatte needs the direct renderer. It is empty here."); });
+        return false;
+    }
+
     // connect() replaces mFbReceiver
     std::lock_guard<std::mutex> guard(mMutex);
 

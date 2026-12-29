@@ -80,7 +80,9 @@ RndrRenderer::allocate(MoonrayOutput output, PixelData& pd, const PixelSize& req
         pd.mData = mRenderBuffer.getData();
     } else {
         pd.mChannels = request.mChannels;
-        if (output.isValid()) {
+        if (output.cryptomatteLayer() >= 0) {
+            pd.mChannels = 4;
+        } else if (output.isValid()) {
             DirectEngine::get().withPicture(*mSession, [&](const moonray::rndr::RenderContext& context) {
                 const int index = renderOutputIndex(context, output.renderOutput());
                 if (index >= 0) pd.mChannels = context.getRenderOutputDriver()->getNumberOfChannels(index);
@@ -119,6 +121,16 @@ RndrRenderer::resolve(MoonrayOutput output, PixelData& pd, bool forceUpdate)
             return true;
         }
 
+        if (output.cryptomatteLayer() >= 0) {
+            if (!context.snapshotCryptomatte(&pd.vpb, output.cryptomatteLayer())) return false;
+            pd.mChannels = 4;
+            pd.mWidth = pd.vpb.getWidth();
+            pd.mHeight = pd.vpb.getHeight();
+            pd.mData = pd.vpb.getData();
+            pd.filmActivity = activity;
+            return true;
+        }
+
         const int index = renderOutputIndex(context, output.renderOutput());
         if (index < 0) return false;
         const auto* rod = context.getRenderOutputDriver();
@@ -149,6 +161,23 @@ RndrRenderer::resolve(MoonrayOutput output, PixelData& pd, bool forceUpdate)
         pd.filmActivity = activity;
         return true;
     });
+}
+
+bool
+RndrRenderer::writeDeep()
+{
+    DirectEngine::get().withPicture(*mSession, [&](const moonray::rndr::RenderContext& context) {
+        const auto* driver = context.getRenderOutputDriver();
+        const auto* deep = context.getDeepBuffer();
+        if (!deep) {
+            Logger::error("The picture has no deep samples");
+            return false;
+        }
+        driver->writeDeep(*deep);
+        driver->loggingErrorAndInfo(nullptr);
+        return true;
+    });
+    return true;
 }
 
 bool

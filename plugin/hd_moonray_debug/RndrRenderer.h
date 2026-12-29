@@ -26,8 +26,7 @@ public:
 
     void beginUpdate() override;
     void endUpdate() override;
-    void suspendUpdate() override;
-    bool isUpdateActive() const override { return mEditing || mPending; }
+    bool isUpdateActive() const override { return mUpdateActive; }
 
     void pause() override;
     void resume() override;
@@ -57,8 +56,10 @@ private:
 
     std::shared_ptr<DirectEngine::Session> mSession;
 
-    std::atomic<bool> mEditing{true};   // between beginUpdate() and endUpdate()
-    bool mPending = true;               // edited, but no frame has been asked for yet
+    std::atomic<bool> mUpdateActive{true};      // edited, but no frame has been asked for yet
+    std::atomic<bool> mRestart{true};           // start again even if the scene is the same
+    std::atomic<bool> mReloadTextures{false};
+    moonray::mcrt_common::ExecutionMode mMode = moonray::mcrt_common::ExecutionMode::AUTO;
     bool mPaused = false;
     std::string mExecMode = "auto";
 

@@ -4,6 +4,7 @@
 #include "DirectEngine.h"
 
 #include <scene_rdl2/render/logging/logging.h>
+#include <scene_rdl2/scene/rdl2/BinaryReader.h>
 
 #include <tbb/task_arena.h>
 
@@ -20,9 +21,9 @@ namespace {
 
 // A new frame replaces the film. Give the host this long to copy the picture of the last one.
 constexpr std::chrono::milliseconds sRedrawTime(15);
-// An edit waits up to this long after the start of a frame for its first picture. Without it
+// A frame has this long to show its first picture before the next edit replaces it. Without it
 // nothing would be shown while a value is dragged quickly.
-constexpr std::chrono::milliseconds sFirstPictureTime(50);
+constexpr std::chrono::milliseconds sFirstPictureTime(100);
 constexpr std::chrono::milliseconds sPollTime(10);
 
 std::mutex gEngineMutex;            // creation and shutdown
@@ -67,23 +68,10 @@ DirectEngine::open(unsigned threads)
         }
     }
 
-    {
-        Lock lock(gEngine->mMutex);
-        gEngine->mSessions.push_back(session);
-        ++gEngine->mEditors;
-        gEngine->mStopRequested = true;
-        gEngine->mWake.notify_one();
-        gEngine->mIdle.wait(lock, [] { return !gEngine->mRendering && !gEngine->mPreparing; });
-    }
-    try {
-        session->context = std::make_unique<moonray::rndr::RenderContext>(options);
-    } catch (...) {
-        Lock lock(gEngine->mMutex);
-        gEngine->mSessions.remove(session);
-        --gEngine->mEditors;
-        gEngine->mWake.notify_one();
-        throw;
-    }
+    session->scene = std::make_unique<scene_rdl2::rdl2::SceneContext>();
+    session->scene->setProxyModeEnabled(true);
+    Lock lock(gEngine->mMutex);
+    gEngine->mSessions.push_back(session);
     return session;
 }
 
@@ -112,51 +100,24 @@ DirectEngine::close(std::shared_ptr<Session>& session)
     }
 }
 
-void
-DirectEngine::beginEdit(Session& session)
+bool
+DirectEngine::canSubmit(Session& session, bool& whole)
 {
-    Lock lock(mMutex);
-    const auto idle = [this] { return !mRendering && !mPreparing; };
-    if (session.editing) {
-        // Another thread of the host has started this edit and may still be waiting.
-        mIdle.wait(lock, idle);
-        return;
-    }
-    session.editing = true;
-    ++mEditors;
-
-    if (mActive.get() == &session && !session.shown) {
-        const auto deadline = Clock::now() + sFirstPictureTime;
-        mIdle.wait_until(lock, deadline, [&] {
-            return session.state != Session::State::PREPARING;
-        });
-        while (session.state == Session::State::RENDERING &&
-               !session.context->isFrameReadyForDisplay() &&
-               Clock::now() < session.startTime + sFirstPictureTime) {
-            lock.unlock();
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            lock.lock();
-        }
-    }
-
-    mStopRequested = true;
-    mWake.notify_one();
-    mIdle.wait(lock, idle);
-    session.state = Session::State::IDLE;
+    std::lock_guard<std::mutex> guard(mMutex);
+    whole = session.needsWholeScene;
+    return !session.update;
 }
 
 void
-DirectEngine::endEdit(Session& session, bool render)
+DirectEngine::submit(Session& session, std::unique_ptr<Update> update)
 {
     std::lock_guard<std::mutex> guard(mMutex);
-    if (session.editing) {
-        session.editing = false;
-        --mEditors;
-    }
-    if (render) {
+    session.needsWholeScene = false;
+    session.update = std::move(update);
+    session.wantedTime = Clock::now();
+    if (session.state != Session::State::PREPARING) {
         session.state = Session::State::WANTED;
         session.redrawn = false;
-        session.wantedTime = Clock::now();
         session.status = "Preparing scene";
     }
     mWake.notify_one();
@@ -206,8 +167,31 @@ DirectEngine::stopActive(Lock& lock, bool finished)
     }
     lock.lock();
     mRendering = false;
+    if (session->update) return;    // already waits for its next frame
     session->state = finished ? Session::State::COMPLETE : Session::State::WANTED;
     session->status.clear();
+}
+
+void
+DirectEngine::apply(Session& session, const Update& update)
+{
+    if (update.whole) session.context.reset();
+    session.options->setDesiredExecutionMode(update.mode);
+    if (!session.context) {
+        session.context = std::make_unique<moonray::rndr::RenderContext>(*session.options);
+    }
+    if (!update.payload.empty()) {
+        scene_rdl2::rdl2::BinaryReader(session.context->getSceneContext())
+            .fromBytes(update.manifest, update.payload);
+    }
+    if (update.reloadTextures && session.context->isInitialized()) {
+        try {
+            session.context->invalidateAllTextureResources();
+        } catch (const std::exception& e) {
+            // ignore "No Attribute named 'positive x texture'"
+            Logger::warn(e.what());
+        }
+    }
 }
 
 void
@@ -218,15 +202,23 @@ DirectEngine::start(Lock& lock, const std::shared_ptr<Session>& session)
     session->state = Session::State::PREPARING;
     session->shown = false;
     ++session->frame;
+    std::unique_ptr<Update> update = std::move(session->update);
     lock.unlock();
 
     std::string error;
+    bool sceneLost = false;
     {
         std::lock_guard<std::mutex> film(mFilmMutex);
-        moonray::rndr::RenderContext& context = *session->context;
         try {
             tbb::task_arena arena(mThreads);
             arena.execute([&] {
+                if (update) {
+                    sceneLost = true;
+                    apply(*session, *update);
+                    sceneLost = false;
+                    update.reset();
+                }
+                moonray::rndr::RenderContext& context = *session->context;
                 context.setSceneUpdated();
                 if (!context.isInitialized()) {
                     std::stringstream messages;
@@ -238,14 +230,23 @@ DirectEngine::start(Lock& lock, const std::shared_ptr<Session>& session)
             error = e.what();
             if (error.empty()) error = "unknown error";
         }
-        if (!error.empty() && context.isFrameRendering()) context.stopFrame();
+        if (!error.empty() && session->context && session->context->isFrameRendering()) {
+            session->context->stopFrame();
+        }
     }
 
     lock.lock();
     mPreparing = false;
     session->startTime = Clock::now();
-    if (error.empty()) {
-        mRendering = true;
+    if (sceneLost) {
+        // The changes were lost, so the next ones cannot build on them
+        session->needsWholeScene = true;
+        session->update.reset();
+    }
+    mRendering = error.empty();
+    if (session->update) {
+        session->state = Session::State::WANTED;    // edited meanwhile
+    } else if (error.empty()) {
         session->state = Session::State::RENDERING;
         session->status = "Rendering";
     } else {
@@ -262,10 +263,17 @@ DirectEngine::erase(Lock& lock, const std::shared_ptr<Session>& session)
     if (mRendering) stopActive(lock, false);
     if (mActive == session) mActive.reset();
     mSessions.remove(session);
-    if (session->editing) --mEditors;
     lock.unlock();
     {
         std::lock_guard<std::mutex> film(mFilmMutex);
+        if (session->context && session->context->isInitialized()) {
+            // Cause textures to reload if run again
+            try {
+                session->context->invalidateAllTextureResources();
+            } catch (const std::exception& e) {
+                Logger::warn(e.what());
+            }
+        }
         session->context.reset();
     }
     lock.lock();
@@ -302,15 +310,21 @@ DirectEngine::run()
             mIdle.notify_all();
             continue;
         }
-        const std::shared_ptr<Session> session = mEditors ? nullptr : next();
+        const std::shared_ptr<Session> session = next();
         if (session) {
             const auto deadline = session->wantedTime + sRedrawTime;
             if (!session->redrawn && Clock::now() < deadline) {
                 mWake.wait_until(lock, deadline);
                 continue;
             }
+            if (mRendering && mActive == session && !session->shown &&
+                !session->context->isFrameReadyForDisplay() &&
+                Clock::now() < session->startTime + sFirstPictureTime) {
+                mWake.wait_for(lock, std::chrono::milliseconds(1));
+                continue;
+            }
+            // Another session may want its turn once this one has stopped.
             if (mRendering) stopActive(lock, false);
-            // An edit may have started while the other session was stopping.
             else start(lock, session);
             continue;
         }

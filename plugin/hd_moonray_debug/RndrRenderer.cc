@@ -8,6 +8,7 @@
 #include <hydramoonray/Utils.h>
 
 #include <scene_rdl2/common/fb_util/VariablePixelBuffer.h>
+#include <scene_rdl2/scene/rdl2/BinaryWriter.h>
 #include <scene_rdl2/scene/rdl2/RenderOutput.h>
 #include <moonray/rendering/mcrt_common/ExecutionMode.h>
 #include <moonray/rendering/rndr/RenderContext.h>
@@ -36,7 +37,8 @@ renderOutputIndex(const moonray::rndr::RenderContext& context, scene_rdl2::rdl2:
     if (!rod) return -1;
     const int numRenderOutputs = rod->getNumberOfRenderOutputs();
     for (int index = 0; index < numRenderOutputs; ++index) {
-        if (ro == rod->getRenderOutput(index)) return index;
+        // The one of the host has the same name
+        if (ro->getName() == rod->getRenderOutput(index)->getName()) return index;
     }
     return -1; // result of bad lpe or other error
 }
@@ -53,14 +55,12 @@ pictureNumber(const DirectEngine::Session& session, const moonray::rndr::RenderC
 RndrRenderer::RndrRenderer(uint32_t numThreads)
     : mSession(DirectEngine::open(numThreads))
 {
-    mSceneContext = &mSession->context->getSceneContext();
+    mSceneContext = mSession->scene.get();
 }
 
 RndrRenderer::~RndrRenderer()
 {
     if (mDenoiseTask.valid()) mDenoiseTask.wait();
-    // Cause textures to reload if run again. Nothing may render while they are removed.
-    invalidateAllTextureResources();
     DirectEngine::close(mSession);
 }
 
@@ -265,25 +265,23 @@ RndrRenderer::setExecMode(const std::string& mode)
     else if (mode == "vectorized") value = ExecutionMode::VECTORIZED;
     else if (mode == "scalar") value = ExecutionMode::SCALAR;
     else if (mode == "xpu") value = ExecutionMode::XPU;
+    else if (mode == "metal") value = ExecutionMode::METAL;
     else {
         Logger::error("Invalid execution mode ", mode);
         return;
     }
-    beginUpdate(); // the next frame uses the new mode
-    mSession->options->setDesiredExecutionMode(value);
+    mMode = value;
     mExecMode = mode;
+    mRestart = true;
+    mUpdateActive = true;
 }
 
 void
 RndrRenderer::invalidateAllTextureResources()
 {
-    beginUpdate();
-    try {
-        mSession->context->invalidateAllTextureResources();
-    } catch (const std::exception &e) {
-        // ignore "No Attribute named 'positive x texture'"
-        Logger::warn(e.what());
-    }
+    mReloadTextures = true;
+    mRestart = true;
+    mUpdateActive = true;
 }
 
 void
@@ -316,32 +314,36 @@ RndrRenderer::getElapsedSeconds() const
     return std::chrono::duration<float>(DirectEngine::Clock::now() - mSession->startTime).count();
 }
 
-// This can be called by several threads of the host at the same time. None may return before
-// rendering has stopped.
+// The scene belongs to the host, so there is nothing to wait for.
 void
 RndrRenderer::beginUpdate()
 {
-    if (mEditing) return;
-    DirectEngine::get().beginEdit(*mSession);
-    mPending = true;
-    mEditing = true;
+    mUpdateActive = true;
 }
 
 void
 RndrRenderer::endUpdate()
 {
-    if (!isUpdateActive()) return;
-    DirectEngine::get().endEdit(*mSession, /* render */ true);
-    mEditing = false;
-    mPending = false;
-}
+    if (!mUpdateActive) return;
 
-void
-RndrRenderer::suspendUpdate()
-{
-    if (!mEditing) return;
-    DirectEngine::get().endEdit(*mSession, /* render */ false);
-    mEditing = false;
+    // While the last changes wait, new ones gather in the scene. The host calls again, because
+    // an active update means that the picture is not finished.
+    bool whole;
+    DirectEngine& engine = DirectEngine::get();
+    if (!engine.canSubmit(*mSession, whole)) return;
+
+    auto update = std::make_unique<DirectEngine::Update>();
+    scene_rdl2::rdl2::BinaryWriter writer(*mSceneContext);
+    writer.setDeltaEncoding(!whole);
+    writer.toBytes(update->manifest, update->payload);
+    mUpdateActive = false;
+    if (update->payload.empty() && !mRestart.exchange(false)) return; // nothing has changed
+    mSceneContext->commitAllChanges();
+    mRestart = false;
+    update->whole = whole;
+    update->reloadTextures = mReloadTextures.exchange(false);
+    update->mode = mMode;
+    engine.submit(*mSession, std::move(update));
 }
 
 void

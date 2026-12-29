@@ -51,6 +51,7 @@ public:
     void restartRenderer() override;
 
 private:
+    bool resolveBeauty(PixelData& pd, bool forceUpdate);
     bool resolveDenoised(PixelData&, bool force);
     std::string denoise(bool useAlbedo, bool useNormals);
 

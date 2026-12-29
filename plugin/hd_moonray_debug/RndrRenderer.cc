@@ -117,19 +117,7 @@ RndrRenderer::resolve(MoonrayOutput output, PixelData& pd, bool forceUpdate)
     if (output.isBeauty()) {
         std::lock_guard<std::mutex> guard(mBeautyMutex);
         if (mDenoise) return resolveDenoised(pd, forceUpdate);
-
-        // While a frame is prepared the host keeps showing its last picture.
-        return DirectEngine::get().withPicture(*mSession, [&](const moonray::rndr::RenderContext& context, unsigned frame) {
-            const unsigned activity = pictureNumber(frame, context);
-            if (!forceUpdate && activity == pd.filmActivity) return false;
-            context.snapshotRenderBuffer(&mRenderBuffer, true, true, /* usePrimaryAov */ false);
-            pd.mChannels = 4;
-            pd.mWidth = mRenderBuffer.getWidth();
-            pd.mHeight = mRenderBuffer.getHeight();
-            pd.mData = mRenderBuffer.getData();
-            pd.filmActivity = activity;
-            return true;
-        });
+        return resolveBeauty(pd, forceUpdate);
     }
 
     return DirectEngine::get().withPicture(*mSession, [&](const moonray::rndr::RenderContext& context, unsigned frame) {
@@ -193,6 +181,23 @@ RndrRenderer::writeDeep()
         return true;
     });
     return true;
+}
+
+bool
+RndrRenderer::resolveBeauty(PixelData& pd, bool forceUpdate)
+{
+    // While a frame is prepared the host keeps showing its last picture.
+    return DirectEngine::get().withPicture(*mSession, [&](const moonray::rndr::RenderContext& context, unsigned frame) {
+        const unsigned activity = pictureNumber(frame, context);
+        if (!forceUpdate && activity == pd.filmActivity) return false;
+        context.snapshotRenderBuffer(&mRenderBuffer, true, true, /* usePrimaryAov */ false);
+        pd.mChannels = 4;
+        pd.mWidth = mRenderBuffer.getWidth();
+        pd.mHeight = mRenderBuffer.getHeight();
+        pd.mData = mRenderBuffer.getData();
+        pd.filmActivity = activity;
+        return true;
+    });
 }
 
 bool
@@ -264,7 +269,16 @@ RndrRenderer::resolveDenoised(PixelData& pd, bool force)
     };
 
     if (mDenoiseTask.valid()) {
-        if (!last && mDenoiseTask.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
+        if (!last && mDenoiseTask.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            // A new edit can arrive before the previous filter completes.
+            // Show the current film while the obsolete task owns its snapshot.
+            bool obsolete;
+            {
+                std::lock_guard<std::mutex> guard(DirectEngine::get().mutex());
+                obsolete = mDenoiseFrame != mSession->frame;
+            }
+            return obsolete && resolveBeauty(pd, false);
+        }
         finishTask();
     }
     if (mDenoise && startTask() && last) finishTask();

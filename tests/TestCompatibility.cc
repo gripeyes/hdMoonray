@@ -423,6 +423,17 @@ void testRampPointCount()
 
 } // namespace
 
+void testShaderClassNames()
+{
+    require(moonrayShaderClass(TfToken("ND_UsdPrimvarReader_float")) == "UsdPrimvarReader_float",
+            "MaterialX primvar reader was not translated");
+    require(moonrayShaderClass(TfToken("ND_UsdPrimvarReader_integer")) == "UsdPrimvarReader_int",
+            "MaterialX integer primvar reader was not translated");
+    require(moonrayShaderClass(TfToken("ND_image_color3")) == "ND_image_color3" &&
+            moonrayShaderClass(TfToken("DwaBaseMaterial")) == "DwaBaseMaterial",
+            "a shader name changed without need");
+}
+
 int main()
 {
     try {
@@ -434,6 +445,7 @@ int main()
         testBufferedSceneScale();
         testMeshResolution();
         testReservedAttributeMaps();
+        testShaderClassNames();
         testValueConversions();
         testRampPointCount();
     } catch (const std::exception& e) {

@@ -13,6 +13,7 @@
 #include <pxr/imaging/hd/materialNodeParameterSchema.h>
 #include <pxr/imaging/hd/renderIndex.h>
 #include <pxr/usd/sdf/assetPath.h>
+#include <unordered_map>
 
 // turn this on to use a proxy SwitchMaterial for terminals, 
 // so that assignments remain valid even if the material network is modified
@@ -215,6 +216,20 @@ materialXFileColorSpace(const HdMaterialSchema& material,
     return {};
 }
 
+std::string
+moonrayShaderClass(const TfToken& identifier)
+{
+    // These MaterialX nodes are MoonRay's own USD readers under another name
+    static const std::unordered_map<std::string, std::string> classes = {
+        {"ND_UsdPrimvarReader_float", "UsdPrimvarReader_float"},
+        {"ND_UsdPrimvarReader_integer", "UsdPrimvarReader_int"},
+        {"ND_UsdPrimvarReader_vector2", "UsdPrimvarReader_float2"},
+        {"ND_UsdPrimvarReader_vector3", "UsdPrimvarReader_float3"},
+    };
+    const auto it = classes.find(identifier.GetString());
+    return it == classes.end() ? identifier.GetString() : it->second;
+}
+
 } // namespace hdMoonray
 
 namespace {
@@ -229,7 +244,7 @@ makeMoonrayShader(
     const SdfPath& materialId,
     const SdfPath& nodeId) 
 {
-    MoonrayObject shaderObj = renderDelegate.scene().create(node.identifier.GetString(), nodeId);
+    MoonrayObject shaderObj = renderDelegate.scene().create(moonrayShaderClass(node.identifier), nodeId);
     if (shaderObj.isValid()) {
         try {
             UpdateGuard guard(shaderObj); 

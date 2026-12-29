@@ -5,6 +5,7 @@
 
 #include <hydramoonray/HdmLog.h>
 #include <hydramoonray/RenderSettings.h>
+#include <hydramoonray/Utils.h>
 
 #include <scene_rdl2/common/fb_util/VariablePixelBuffer.h>
 #include <scene_rdl2/scene/rdl2/RenderOutput.h>
@@ -12,7 +13,17 @@
 #include <moonray/rendering/rndr/RenderContext.h>
 #include <moonray/rendering/rndr/RenderOutputDriver.h>
 
+#include <pxr/base/tf/staticTokens.h>
+#include <pxr/imaging/hd/renderDelegate.h>
+
 using scene_rdl2::logging::Logger;
+
+PXR_NAMESPACE_USING_DIRECTIVE
+
+TF_DEFINE_PRIVATE_TOKENS(Tokens,
+    (enableDenoise)
+    (enableOIDN)
+);
 
 namespace hdMoonray {
 
@@ -30,6 +41,13 @@ renderOutputIndex(const moonray::rndr::RenderContext& context, scene_rdl2::rdl2:
     return -1; // result of bad lpe or other error
 }
 
+// The film activity starts again with every frame, so include the frame.
+unsigned
+pictureNumber(const DirectEngine::Session& session, const moonray::rndr::RenderContext& context)
+{
+    return session.frame * 0x9e3779b1u + context.getFilmActivity();
+}
+
 }
 
 RndrRenderer::RndrRenderer(uint32_t numThreads)
@@ -40,6 +58,7 @@ RndrRenderer::RndrRenderer(uint32_t numThreads)
 
 RndrRenderer::~RndrRenderer()
 {
+    if (mDenoiseTask.valid()) mDenoiseTask.wait();
     // Cause textures to reload if run again. Nothing may render while they are removed.
     invalidateAllTextureResources();
     DirectEngine::close(mSession);
@@ -83,10 +102,11 @@ RndrRenderer::allocate(MoonrayOutput output, PixelData& pd, const PixelSize& req
 bool
 RndrRenderer::resolve(MoonrayOutput output, PixelData& pd, bool forceUpdate)
 {
+    if (mDenoise && output.isBeauty()) return resolveDenoised(pd, forceUpdate);
+
     // While a frame is prepared the host keeps showing its last picture.
     return DirectEngine::get().withPicture(*mSession, [&](const moonray::rndr::RenderContext& context) {
-        // The film activity starts again with every frame, so include the frame.
-        const unsigned activity = mSession->frame * 0x9e3779b1u + context.getFilmActivity();
+        const unsigned activity = pictureNumber(*mSession, context);
         if (!forceUpdate && activity == pd.filmActivity) return false;
 
         if (output.isBeauty()) {
@@ -131,6 +151,72 @@ RndrRenderer::resolve(MoonrayOutput output, PixelData& pd, bool forceUpdate)
     });
 }
 
+bool
+RndrRenderer::resolveDenoised(PixelData& pd, bool force)
+{
+    // The host does not ask again after the last picture, so wait for that one. All others are
+    // shown when they are ready.
+    const bool last = force || DirectEngine::get().poll(*mSession) == State::COMPLETE;
+    bool changed = false;
+
+    const auto finishTask = [&] {
+        const std::string error = mDenoiseTask.get();
+        if (!error.empty()) {
+            Logger::error("Denoising failed and is now off: ", error);
+            mDenoiser.reset();
+            mDenoise = false;
+        }
+        std::swap(mRenderBuffer, mDenoiseBuffer); // copies would share their memory
+        pd.mChannels = 4;
+        pd.mWidth = mRenderBuffer.getWidth();
+        pd.mHeight = mRenderBuffer.getHeight();
+        pd.mData = mRenderBuffer.getData();
+        // Never the number of a plain picture, so that turning denoising off shows that one
+        pd.filmActivity = ~mDenoiseActivity;
+        changed = true;
+    };
+
+    const auto startTask = [&] {
+        const bool snapshot = DirectEngine::get().withPicture(*mSession,
+                [&](const moonray::rndr::RenderContext& context) {
+            const unsigned activity = pictureNumber(*mSession, context);
+            if (!force && ~activity == pd.filmActivity) return false;
+            context.snapshotRenderBuffer(&mDenoiseBuffer, true, true, /* usePrimaryAov */ false);
+            mDenoiseActivity = activity;
+            return true;
+        });
+        if (snapshot) {
+            mDenoiseTask = std::async(std::launch::async, [this] { return denoise(mDenoiseBuffer); });
+        }
+        return snapshot;
+    };
+
+    if (mDenoiseTask.valid()) {
+        if (!last && mDenoiseTask.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
+        finishTask();
+    }
+    if (mDenoise && startTask() && last) finishTask();
+    return changed;
+}
+
+std::string
+RndrRenderer::denoise(scene_rdl2::fb_util::RenderBuffer& buffer)
+{
+    using moonray::denoiser::Denoiser;
+    const int width = buffer.getWidth();
+    const int height = buffer.getHeight();
+    std::string error;
+    if (!mDenoiser || mDenoiser->imageWidth() != width || mDenoiser->imageHeight() != height) {
+        mDenoiser = std::make_unique<Denoiser>(moonray::denoiser::OPEN_IMAGE_DENOISE, width, height,
+                                               /* useAlbedo */ false, /* useNormals */ false, &error);
+    }
+    if (error.empty()) {
+        float* const pixels = reinterpret_cast<float*>(buffer.getData());
+        mDenoiser->denoise(pixels, nullptr, nullptr, pixels, &error);
+    }
+    return error;
+}
+
 void
 RndrRenderer::deallocate(MoonrayOutput output, PixelData& pd)
 {
@@ -147,9 +233,26 @@ RndrRenderer::deallocate(MoonrayOutput output, PixelData& pd)
 }
 
 void
+RndrRenderer::addDescriptors(HdRenderSettingDescriptorList& descriptors) const
+{
+    // The names of the Arras renderer. Either one turns denoising on.
+    descriptors.push_back({ "Enable Denoising", Tokens->enableDenoise,
+                            VtValue(getEnv("HDMOONRAY_ENABLE_DENOISE", false)) });
+    descriptors.push_back({ "Enable OIDN", Tokens->enableOIDN,
+                            VtValue(getEnv("HDMOONRAY_ENABLE_DENOISE_OIDN", false)) });
+}
+
+void
 RndrRenderer::applySettings(const RenderSettings& settings)
 {
     setExecMode(settings.getExecutionMode());
+    mDenoise = settings.get<bool>(Tokens->enableDenoise) || settings.get<bool>(Tokens->enableOIDN)
+               || settings.getStageDenoise();
+    if (!mDenoise) {
+        if (mDenoiseTask.valid()) mDenoiseTask.get();
+        mDenoiser.reset();
+        mDenoiseBuffer.cleanUp();
+    }
 }
 
 void

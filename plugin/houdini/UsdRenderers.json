@@ -39,7 +39,7 @@
         "valid" : true,
         "destroyifdeactivated" : true,
         "aovsupport" : true,
-        "menulabel" : "Moonray (Debug)",
+        "menulabel" : "Moonray (Direct)",
         "needsselection" : true,
         "depthstyle": "linear",
         "defaultpurposes" : [ "render" ],

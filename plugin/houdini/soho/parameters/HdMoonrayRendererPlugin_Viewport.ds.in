@@ -6,12 +6,15 @@
 /// When values are changed by the user, the delegate is notified
 /// through the SetRenderSetting() virtual.  The "name" of the
 /// parameter is sent as the TfToken.
+///
+/// The panels of both renderers are made from this file. The direct renderer has no use for
+/// what is between arras{ and arras}.
 
 #include "$HFS/houdini/soho/parameters/CommonMacros.ds"
 
 {
-    name    "Moonray"
-    label   "Moonray"
+    name    "@panel_name@"
+    label   "@panel_label@"
     parmtag { spare_opfilter  "!!SHOP/PROPERTIES!!" }
     parmtag { spare_classtags "render" }
 
@@ -305,6 +308,7 @@
         parmtag     { "uiscope" "viewport" }
     }
 
+//arras{
     parm {
         name        "useRemoteHosts"
         label       "Use Remote Hosts"
@@ -336,6 +340,7 @@
         help        "Rate at which updates are sent"
         parmtag     { "uiscope" "viewport" }
     }
+//arras}
 
     parm {
         name        "debug"
@@ -357,6 +362,7 @@
         parmtag     { "uiscope" "viewport" }
     }
 
+//arras{
     parm {
         name        "logLevel"
         label       "Log Level"
@@ -367,6 +373,7 @@
         help        "Controls messages from rendering"
         parmtag     { "uiscope" "viewport" }
     }
+//arras}
 
     parm {
         name        "rdlOutput"
@@ -408,6 +415,7 @@
         parmtag     { "uiscope" "viewport" }
     }
 
+//arras{
     parm {
         name        "enableOIDN"
         label       "@oidn_label@"
@@ -426,7 +434,7 @@
         size        1
         default     { 0 }
         disablewhen "@denoise_guiding_disable@"
-        help        "Use albedo guiding when denoising"
+        help        "Keeps texture detail sharp. Needs the albedo layer of a MoonRay Render Vars node."
         parmtag     { "uiscope" "viewport" }
     }
 
@@ -437,9 +445,8 @@
         size        1
         default     { 0 }
         disablewhen "@denoise_guiding_disable@"
-        help        "Use normal guiding when denoising"
+        help        "Keeps edges sharp. Needs the normal layer of a MoonRay Render Vars node."
         parmtag     { "uiscope" "viewport" }
     }
-
-
+//arras}
 }

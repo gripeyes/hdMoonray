@@ -5,6 +5,8 @@
 
 #include "DirectEngine.h"
 
+#include <mcrt_denoise/denoiser/Denoiser.h>
+#include <future>
 #include <hydramoonray/Renderer.h>
 
 #include <scene_rdl2/common/fb_util/FbTypes.h>
@@ -40,6 +42,7 @@ public:
     bool resolve(MoonrayOutput, PixelData&,bool force=false) override;
     void deallocate(MoonrayOutput, PixelData&) override;
 
+    void addDescriptors(pxr::HdRenderSettingDescriptorList&) const override;
     void applySettings(const RenderSettings&) override;
     void setExecMode(const std::string& mode);
 
@@ -47,6 +50,9 @@ public:
     void restartRenderer() override;
 
 private:
+    bool resolveDenoised(PixelData&, bool force);
+    std::string denoise(scene_rdl2::fb_util::RenderBuffer&);
+
     using State = DirectEngine::Session::State;
 
     std::shared_ptr<DirectEngine::Session> mSession;
@@ -55,6 +61,13 @@ private:
     bool mPending = true;               // edited, but no frame has been asked for yet
     bool mPaused = false;
     std::string mExecMode = "auto";
+
+    // Denoising runs next to the host. mDenoiseBuffer belongs to the task until it is done.
+    bool mDenoise = false;
+    std::unique_ptr<moonray::denoiser::Denoiser> mDenoiser;
+    std::future<std::string> mDenoiseTask; // gives an error message
+    scene_rdl2::fb_util::RenderBuffer mDenoiseBuffer;
+    unsigned mDenoiseActivity = ~0;
 
     scene_rdl2::fb_util::RenderBuffer mRenderBuffer;
     scene_rdl2::fb_util::RenderBuffer mPrimaryAovBuffer;

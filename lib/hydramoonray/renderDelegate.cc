@@ -368,6 +368,9 @@ void
 HdMoonray_RenderDelegate::DestroySprim(HdSprim *sPrim)
 {
     mLights.erase(sPrim);
+    // The geometry is not synced when its material is removed
+    auto material = dynamic_cast<HdMoonray_Material*>(sPrim);
+    if (material && material->assigned()) mScene.setAssignmentsChanged();
     delete sPrim;
 }
 

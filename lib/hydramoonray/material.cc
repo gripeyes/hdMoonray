@@ -40,6 +40,7 @@ HdMoonray_Material::Sync(HdSceneDelegate *sceneDelegate,
     const SdfPath& id = GetId();
     hdmLogSyncStart("Material", id, dirtyBits);
 
+    if (renderDelegate.scene().consumeMaterialMissing()) renderDelegate.scene().setAssignmentsChanged();
     if (*dirtyBits & AllDirty) {
         mSurfaceDirty = mDisplacementDirty = mVolumeShaderDirty = true;
         // Update a material that is in use. The geometry is not synced when a terminal
@@ -116,6 +117,7 @@ HdMoonray_Material::assign(MoonrayAssignment& assignment,
             sceneDelegate->GetRenderIndex().GetSprim(HdPrimTypeTokens->material, materialId));
         if (!mtlPrim) {
             Logger::error("Cannot find material ", materialId);
+            renderDelegate.scene().setMaterialMissing();
             assignment.material = forVolume ? MoonrayObject() : renderDelegate.scene().errorMaterial();
             assignment.displacement = MoonrayObject();
             assignment.volumeShader = forVolume ? renderDelegate.scene().defaultVolumeShader() : MoonrayObject();

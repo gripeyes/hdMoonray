@@ -388,6 +388,9 @@ ArrasRenderer::applySettings(const RenderSettings& settings)
         mUpdateActive = true;
     }
     std::lock_guard<std::mutex> guard(mMutex);
+    // A finished picture gets no more samples, but has to be copied again
+    if (mCurrentDenoiseMode != mSettings.getDenoiseMode() ||
+        mCurrentDenoiseEngine != mSettings.getDenoiseEngine()) ++mDenoiseRevision;
     if (mCurrentDenoiseMode != mSettings.getDenoiseMode()) {
         mCurrentDenoiseMode = mSettings.getDenoiseMode();
         if (mFbReceiver) {
@@ -786,6 +789,7 @@ ArrasRenderer::resolve(MoonrayOutput output, PixelData& pd, bool forceUpdate)
 
     // see if no change since last time
     unsigned n = mDisplayedGeneration ? mLocalDisplayActivity : mFbReceiver->getFbActivityCounter();
+    n += mDenoiseRevision * 0x9e3779b1u;
     if (!forceUpdate && n == pd.filmActivity) return false;
     pd.filmActivity = n;
 

@@ -28,6 +28,7 @@ target_include_directories(${component}
 target_link_libraries(${component}
     PUBLIC
         HdMoonray::hydramoonray
+        McrtDenoise::denoiser
         Moonray::rendering_mcrt_common
         Moonray::rendering_rndr
         SceneRdl2::common_fb_util

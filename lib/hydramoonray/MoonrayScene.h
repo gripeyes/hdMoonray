@@ -35,6 +35,7 @@ namespace scene_rdl2 { namespace rdl2 {
 
 namespace hdMoonray {
 
+class HdMoonray_Camera;
 class HdMoonray_RenderDelegate;
 class Renderer;
 
@@ -116,6 +117,8 @@ public:
     MoonrayObject errorMaterial();
     MoonrayObject defaultVolumeShader();
     MoonrayObject primaryCamera() const;
+    /// The camera that this scene renders with. Every viewport has its own.
+    std::atomic<const HdMoonray_Camera*> activeCamera{nullptr};
     MoonrayObject emptyLightSet();
     MoonrayObject emptyLightFilterSet();
 

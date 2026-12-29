@@ -12,6 +12,7 @@
 #include <scene_rdl2/common/fb_util/FbTypes.h>
 
 #include <atomic>
+#include <mutex>
 #include <string>
 
 namespace hdMoonray {
@@ -51,7 +52,7 @@ public:
 
 private:
     bool resolveDenoised(PixelData&, bool force);
-    std::string denoise(scene_rdl2::fb_util::RenderBuffer&);
+    std::string denoise(bool useAlbedo, bool useNormals);
 
     using State = DirectEngine::Session::State;
 
@@ -64,11 +65,19 @@ private:
     bool mPaused = false;
     std::string mExecMode = "auto";
 
-    // Denoising runs next to the host. mDenoiseBuffer belongs to the task until it is done.
+    // Serializes beauty buffer access and settings. The task owns its snapshots
+    // and denoiser until its future is ready.
+    std::mutex mBeautyMutex;
     bool mDenoise = false;
+    bool mDenoiseAlbedo = false;
+    bool mDenoiseNormal = false;
     std::unique_ptr<moonray::denoiser::Denoiser> mDenoiser;
     std::future<std::string> mDenoiseTask; // gives an error message
     scene_rdl2::fb_util::RenderBuffer mDenoiseBuffer;
+    scene_rdl2::fb_util::RenderBuffer mAlbedoGuide;
+    scene_rdl2::fb_util::RenderBuffer mNormalGuide;
+    unsigned mDenoiseRevision = 0;
+    unsigned mDenoiseFrame = 0;
     unsigned mDenoiseActivity = ~0;
 
     scene_rdl2::fb_util::RenderBuffer mRenderBuffer;

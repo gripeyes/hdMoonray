@@ -129,16 +129,18 @@ DirectEngine::withPicture(Session& session, Function&& function)
 {
     std::unique_lock<std::mutex> film(mFilmMutex, std::try_to_lock);
     if (!film) return false;
+    unsigned frame;
     {
         std::lock_guard<std::mutex> guard(mMutex);
         if (mActive.get() != &session || session.frame == 0 ||
             session.state == Session::State::FAILED ||
             session.state == Session::State::PREPARING) return false;
+        frame = session.frame;
     }
     if (!session.context->isFrameReadyForDisplay()) return false;
-    if (!function(*session.context)) return false;
+    if (!function(*session.context, frame)) return false;
     std::lock_guard<std::mutex> guard(mMutex);
-    session.shown = true;
+    if (mActive.get() == &session && session.frame == frame) session.shown = true;
     return true;
 }
 

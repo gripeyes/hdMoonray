@@ -86,6 +86,8 @@ public:
 
     virtual void invalidateAllTextureResources()=0;
     virtual void restartRenderer()=0;
+    /// Write the deep images of the finished picture. False if this renderer cannot.
+    virtual bool writeDeep() { return false; }
     virtual void outputRdl(const std::string& rdlOutput) {
         if (not rdlOutput.empty()) {
             scene_rdl2::rdl2::writeSceneToFile(*mSceneContext,

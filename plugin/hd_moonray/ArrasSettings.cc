@@ -274,7 +274,7 @@ void
 ArrasSettings::setExecMode(std::string val)
 {
     if (val != mExecMode){
-        if (val == "vectorized" || val == "auto" || val == "xpu" || val == "scalar") {
+        if (val == "vectorized" || val == "auto" || val == "xpu" || val == "metal" || val == "scalar") {
             mExecMode = val;
             mReconnectRequired = true;
         }

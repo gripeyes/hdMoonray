@@ -388,6 +388,9 @@ ArrasRenderer::applySettings(const RenderSettings& settings)
         mUpdateActive = true;
     }
     std::lock_guard<std::mutex> guard(mMutex);
+    // A finished picture gets no more samples, but has to be copied again
+    if (mCurrentDenoiseMode != mSettings.getDenoiseMode() ||
+        mCurrentDenoiseEngine != mSettings.getDenoiseEngine()) ++mDenoiseRevision;
     if (mCurrentDenoiseMode != mSettings.getDenoiseMode()) {
         mCurrentDenoiseMode = mSettings.getDenoiseMode();
         if (mFbReceiver) {
@@ -771,6 +774,13 @@ ArrasRenderer::allocate(MoonrayOutput, PixelData& pd, const PixelSize& request)
 bool
 ArrasRenderer::resolve(MoonrayOutput output, PixelData& pd, bool forceUpdate)
 {
+    // The messages from the other process have no place for the ids of a pixel
+    if (output.cryptomatteLayer() >= 0) {
+        static std::once_flag once;
+        std::call_once(once, [] { Logger::warn("Cryptomatte needs the direct renderer. It is empty here."); });
+        return false;
+    }
+
     // connect() replaces mFbReceiver
     std::lock_guard<std::mutex> guard(mMutex);
 
@@ -779,6 +789,7 @@ ArrasRenderer::resolve(MoonrayOutput output, PixelData& pd, bool forceUpdate)
 
     // see if no change since last time
     unsigned n = mDisplayedGeneration ? mLocalDisplayActivity : mFbReceiver->getFbActivityCounter();
+    n += mDenoiseRevision * 0x9e3779b1u;
     if (!forceUpdate && n == pd.filmActivity) return false;
     pd.filmActivity = n;
 

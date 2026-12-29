@@ -42,7 +42,8 @@ public:
     void setDisableRender(bool v) {mDisableRender = v;}
     bool getDisableRender() {return mDisableRender;}
     void setDeepIdAttrName(std::string attrName) {mDeepIdAttrName = attrName;}
-    std::string  getDeepIdAttrName() {return mDeepIdAttrName;}
+    /// The attribute with the Cryptomatte ids
+    std::string getDeepIdAttrName() const { return mDeepIdAttrName.empty() ? "cryptoId" : mDeepIdAttrName; }
 
     bool getSimplifyPaths() const { return mSimplifyPaths; }
     void setSimplifyPaths(bool v) { mSimplifyPaths = v; }

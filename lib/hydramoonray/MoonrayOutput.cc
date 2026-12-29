@@ -51,8 +51,9 @@ std::string MoonrayOutput::getPrimvarName() const
     return std::string("no output");
 }
 
-void MoonrayOutput::setAsCryptomatte()
+void MoonrayOutput::setAsCryptomatte(int layer)
 {
+    mCryptomatteLayer = layer;
     if (mRenderOutput) {
         mRenderOutput->beginUpdate();
         mRenderOutput->setActive(true);
@@ -60,6 +61,25 @@ void MoonrayOutput::setAsCryptomatte()
         mRenderOutput->endUpdate();
     }
 }
+void MoonrayOutput::setAsBeauty()
+{
+    if (mRenderOutput) {
+        mRenderOutput->beginUpdate();
+        mRenderOutput->setActive(true);
+        mRenderOutput->setResult(rdl2::RenderOutput::RESULT_BEAUTY);
+        mRenderOutput->endUpdate();
+    }
+}
+
+void MoonrayOutput::setDeep()
+{
+    if (mRenderOutput) {
+        mRenderOutput->beginUpdate();
+        mRenderOutput->set<rdl2::String>("output_type", "deep");
+        mRenderOutput->endUpdate();
+    }
+}
+
 void MoonrayOutput::setAsDepth()
 {
     if (mRenderOutput) {

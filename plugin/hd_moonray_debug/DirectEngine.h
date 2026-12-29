@@ -3,8 +3,10 @@
 
 #pragma once
 
+#include <moonray/rendering/mcrt_common/ExecutionMode.h>
 #include <moonray/rendering/rndr/RenderContext.h>
 #include <moonray/rendering/rndr/RenderOptions.h>
+#include <scene_rdl2/scene/rdl2/SceneContext.h>
 
 #include <atomic>
 #include <chrono>
@@ -25,8 +27,10 @@ namespace hdMoonray {
 /// and this engine lends the driver to one session at a time. One thread owns all calls that
 /// prepare, start, stop or delete a render, so the thread of the host does none of that work.
 ///
-/// Sessions are only edited by the host while nothing renders: materials of all sessions share
-/// tables inside MoonRay that the render threads read without a lock.
+/// The host never edits the scene that renders. It has its own copy, which holds values but no
+/// live materials or geometry, and submits what has changed there. So it can go on working while
+/// MoonRay prepares a large mesh. Only one set of changes waits at a time: until the engine has
+/// taken it, further edits gather in the copy of the host.
 ///
 /// The first session starts the engine, the last one shuts it down and frees its threads.
 class DirectEngine
@@ -34,8 +38,21 @@ class DirectEngine
 public:
     using Clock = std::chrono::steady_clock;
 
+    /// What has changed in the scene of the host
+    struct Update
+    {
+        std::string manifest, payload;
+        bool whole = false;             ///< everything, for a new scene
+        bool reloadTextures = false;
+        moonray::mcrt_common::ExecutionMode mode = moonray::mcrt_common::ExecutionMode::AUTO;
+    };
+
     struct Session
     {
+        /// Belongs to the host
+        std::unique_ptr<scene_rdl2::rdl2::SceneContext> scene;
+
+        /// Belong to the owner thread. The film mutex protects the context.
         std::unique_ptr<moonray::rndr::RenderOptions> options;
         std::unique_ptr<moonray::rndr::RenderContext> context;
 
@@ -49,12 +66,14 @@ public:
             FAILED
         };
         State state = State::IDLE;
-        bool editing = true;
+        std::unique_ptr<Update> update;     ///< changes that MoonRay does not have yet
+        bool needsWholeScene = true;        ///< the next update has to hold everything
         bool paused = false;
         bool redrawn = true;    ///< the host had a chance to copy the previous picture
         bool shown = false;     ///< a picture of the current frame was copied
         unsigned frame = 0;     ///< counts started frames
         Clock::time_point wantedTime{}, startTime{};
+        Clock::time_point readyTime{};  ///< first picture of the frame, if an edit already waits
         std::string status;
     };
 
@@ -65,10 +84,10 @@ public:
 
     static DirectEngine& get();
 
-    /// Stop rendering, so that the host can edit the scene of the session.
-    void beginEdit(Session&);
-    /// Finish editing. Asks for a new frame if render is set. Returns at once.
-    void endEdit(Session&, bool render);
+    /// True if submit() may be called. Says whether the update has to hold the whole scene.
+    bool canSubmit(Session&, bool& whole);
+    /// Ask for a new frame with these changes. Returns at once.
+    void submit(Session&, std::unique_ptr<Update>);
     void setPaused(Session&, bool);
     /// The host has drawn, see Session::redrawn. Returns the current state.
     Session::State poll(Session&);
@@ -85,6 +104,7 @@ private:
     void run();
     static void* threadMain(void*);
     void stopActive(Lock&, bool finished);
+    void apply(Session&, const Update&);
     void erase(Lock&, const std::shared_ptr<Session>&);
     void start(Lock&, const std::shared_ptr<Session>&);
     std::shared_ptr<Session> next() const;
@@ -98,7 +118,6 @@ private:
     bool mRendering = false;                // the driver is running a frame of mActive
     bool mPreparing = false;                // the owner thread is inside startFrame()
     std::shared_ptr<Session> mClosing;
-    unsigned mEditors = 0;
     bool mStopRequested = false;
     bool mQuit = false;
     unsigned mThreads = 0;

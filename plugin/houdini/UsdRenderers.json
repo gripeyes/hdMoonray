@@ -43,6 +43,7 @@
         "needsselection" : true,
         "depthstyle": "linear",
         "defaultpurposes" : [ "render" ],
+        "diskproducttypes" : [ "moonray:deep" ],
         "complexitymultiplier" : 1.173,
         "restartrendersettings" : [
             "renderingColorSpace",

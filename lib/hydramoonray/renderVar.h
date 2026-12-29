@@ -8,6 +8,7 @@
 #include <pxr/imaging/hd/aov.h>
 #include <pxr/base/gf/vec4f.h>
 #include <pxr/base/vt/dictionary.h>
+#include <pxr/imaging/hd/renderDelegate.h>
 #include <pxr/imaging/hd/renderSettings.h>
 
 namespace hdMoonray {
@@ -30,6 +31,10 @@ public:
     void setAov(const pxr::HdRenderSettings::RenderProduct& product,
                 const pxr::HdRenderSettings::RenderProduct::RenderVar& renderVar,
                 size_t outputIndex, HdMoonray_RenderDelegate* renderDelegate);
+
+    /// One layer of a deep image
+    void setDeep(const pxr::HdRenderSettingsMap& renderVar, const std::string& fileName,
+                 const std::string& prefix, HdMoonray_RenderDelegate* renderDelegate);
 
     static pxr::HdAovDescriptor getAovDescriptor(pxr::TfToken const& name);
 

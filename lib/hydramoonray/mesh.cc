@@ -395,10 +395,9 @@ HdMoonray_Mesh::primvarAttributeOverride(const std::string& name, const pxr::VtV
 void
 HdMoonray_Mesh::syncCryptomatteUserData(HdMoonray_RenderDelegate& renderDelegate)
 {
-    // adds additional UserData to support Cryptomatte render outputs
-    if (!renderDelegate.options().getDisableRender()) return;
-    std::string idName = renderDelegate.options().getDeepIdAttrName();
-    if (idName.empty()) return;
+    // adds additional UserData to support Cryptomatte render outputs. Those are made after the
+    // meshes, so it is always there; it is only read when one asks for it.
+    const std::string idName = renderDelegate.options().getDeepIdAttrName();
 
     std::string suffix = ".primvars:" + idName;
 
@@ -410,10 +409,12 @@ HdMoonray_Mesh::syncCryptomatteUserData(HdMoonray_RenderDelegate& renderDelegate
             data.reserve(partList.size());
             for (auto& part: partList){
                 data.emplace_back(MurmurHash3_to_float(part.c_str()));
+                renderDelegate.addCryptomatteName(part, data.back());
             }
             cryptoId.setData(idName, data, TfToken());
         } else {
             float data = MurmurHash3_to_float(mGeometry.objectName().c_str());
+            renderDelegate.addCryptomatteName(mGeometry.objectName(), data);
             cryptoId.setData(idName, data, TfToken());
 
         }

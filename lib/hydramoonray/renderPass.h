@@ -62,6 +62,8 @@ private:
     void renderProduct(const pxr::HdRenderSettings::RenderProduct& product,
                        HdMoonray_Camera& camera);
     void retireProductOutputs();
+    // The deep images that husk leaves to the renderer
+    void syncDeepProducts();
 
     void showRenderPass(const pxr::HdRenderPassStateSharedPtr& renderPassState,
                         const pxr::TfTokenVector& renderTags) const;
@@ -73,6 +75,9 @@ private:
     unsigned mRenderSettingsVersion = 0;
     std::vector<HdMoonray_RenderVar> mProductOutputs;
     std::set<pxr::SdfPath> mBoundAovBuffers;
+    std::vector<HdMoonray_RenderVar> mDeepOutputs;
+    pxr::VtValue mDeepProducts;
+    mutable bool mDeepWritten = false;
     bool mShown = false;
 };
 

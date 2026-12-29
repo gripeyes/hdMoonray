@@ -61,6 +61,9 @@ public:
     // Hydra does not sync the geometry when the lights or shaders assigned to it are replaced.
     // Consume these changes after sprim synchronization, before submission.
     void setAssignmentsChanged();
+    /// Geometry that asked for a material that does not exist has to ask again once it does
+    void setMaterialMissing() { mMaterialMissing = true; }
+    bool consumeMaterialMissing() { return mMaterialMissing.exchange(false); }
     bool consumeAssignmentChanges();
 
     // Likewise for the fields of a volume
@@ -169,6 +172,7 @@ private:
     std::mutex mLayerMutex;
     std::mutex mCategoriesMutex;
     bool mAssignmentsChanged = false;
+    std::atomic<bool> mMaterialMissing{false};
     std::atomic<bool> mVolumeFieldsChanged{false};
     std::mutex mCacheMutex;
 

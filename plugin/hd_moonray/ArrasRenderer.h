@@ -154,6 +154,7 @@ private:
     ArrasSettings mSettings;
     mcrt_dataio::ClientReceiverFb::DenoiseMode mCurrentDenoiseMode;
     mcrt_dataio::ClientReceiverFb::DenoiseEngine mCurrentDenoiseEngine;
+    unsigned mDenoiseRevision = 0;
 
 };
 

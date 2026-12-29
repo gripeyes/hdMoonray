@@ -18,6 +18,30 @@ namespace {
 
 constexpr size_t INSTANCE_NESTING = 1; // number of extra outputs for nested instancers
 
+// A RenderVar says "lpe", an aov name begins with "lpe:". The first of each here; raw is empty.
+TfToken plainType(const TfToken& type)
+{
+    if (type == HdAovTokens->lpe || type == HdMoonrayTokens->lpe) return HdMoonrayTokens->lpe;
+    if (type == HdAovTokens->shader || type == HdMoonrayTokens->shader) return HdMoonrayTokens->shader;
+    static const TfToken primvar("primvar"), intrinsic("intrinsic");
+    if (type == HdAovTokens->primvars || type == HdMoonrayTokens->primvars || type == primvar ||
+        type == HdMoonrayTokens->raw || type == intrinsic) return TfToken();
+    return type;
+}
+
+// "cryptomatte00", "cryptomatte01" and so on have two ids and coverages each. -1 for other names.
+int cryptomatteLayer(const TfToken& sourceName)
+{
+    const std::string& name = sourceName.GetString();
+    const std::string& prefix = HdMoonrayTokens->cryptomatte.GetString();
+    if (name.compare(0, prefix.size(), prefix)) return -1;
+    if (name.size() == prefix.size()) return 0;
+    if (name.size() != prefix.size() + 2 || !isdigit(name[prefix.size()]) || !isdigit(name[prefix.size() + 1])) {
+        return -1;
+    }
+    return std::stoi(name.substr(prefix.size()));
+}
+
 // If the aov data type is not specified, we deduce the format from the source name
 HdFormat getFormatForPrimvarName(const TfToken& sourceName)
 {
@@ -28,7 +52,6 @@ HdFormat getFormatForPrimvarName(const TfToken& sourceName)
         {HdAovTokens->elementId, HdFormatInt32},
         {HdAovTokens->edgeId, HdFormatInt32},
         {HdAovTokens->pointId, HdFormatInt32},
-        {HdMoonrayTokens->cryptomatte, HdFormatFloat32},
         {HdAovTokens->depth, HdFormatFloat32},
         {HdAovTokens->cameraDepth, HdFormatFloat32},
         {HdAovTokens->normal, HdFormatFloat32Vec3},
@@ -36,6 +59,7 @@ HdFormat getFormatForPrimvarName(const TfToken& sourceName)
         {HdMoonrayTokens->st, HdFormatFloat32Vec2},
         {HdMoonrayTokens->uv, HdFormatFloat32Vec2},
     };
+    if (cryptomatteLayer(sourceName) >= 0) return HdFormatFloat32Vec4;
     auto i = map.find(sourceName);
     return i != map.end() ? i->second : HdFormatFloat32;
 }
@@ -59,11 +83,12 @@ HdFormat getFormatForAov(const TfToken& sourceName,
     }
 
     // otherwise use the sourceType and sourceName to determine the format
-    if (sourceType.IsEmpty() || sourceType == HdMoonrayTokens->raw || sourceType == HdMoonrayTokens->primvars) {
+    const TfToken type = plainType(sourceType);
+    if (type.IsEmpty()) {
         return getFormatForPrimvarName(sourceName);
-    } else if (sourceType == HdMoonrayTokens->lpe) {
+    } else if (type == HdMoonrayTokens->lpe) {
         return HdFormatFloat32Vec3;
-    } else if (sourceType == HdMoonrayTokens->shader) {
+    } else if (type == HdMoonrayTokens->shader) {
         return HdFormatFloat32Vec3;
     }
     return HdFormatFloat32;
@@ -159,8 +184,9 @@ HdMoonray_RenderVar::setAov(const HdRenderPassAovBinding& aovBinding,
     
     // We don't want moonray to write the var to file in an interactive render, 
     // so in theory we specify the fileName as ""
-    // per MOONRAY-5301 this will cause a crash, so use a dummy file for now.
-    const std::string fileName = "/tmp/scene.exr";
+    // per MOONRAY-5301 this will cause a crash, so use a dummy file for now. Each buffer has its
+    // own: outputs of one file may not have the same channel names, and all but one are skipped.
+    const std::string fileName = "/tmp/scene" + bufferId.GetString() + ".exr";
 
     // build the RenderOutput and any extra outputs for this AOV
     buildOutputs(sourceName, sourceType, targetFormat, aovSettings, fileName, renderDelegate, "/_outputs/buffers" + bufferId.GetString() + "/");
@@ -181,6 +207,34 @@ HdMoonray_RenderVar::setAov(const HdRenderSettings::RenderProduct& product,
                  outputFile,
                  renderDelegate,
                  "/_outputs/products/" + std::to_string(outputIndex) + "/");
+}
+
+void
+HdMoonray_RenderVar::setDeep(const HdRenderSettingsMap& renderVar, const std::string& fileName,
+                             const std::string& prefix, HdMoonray_RenderDelegate* renderDelegate)
+{
+    const auto text = [&](const TfToken& key) {
+        const auto it = renderVar.find(key);
+        if (it == renderVar.end()) return std::string();
+        if (it->second.IsHolding<TfToken>()) return it->second.UncheckedGet<TfToken>().GetString();
+        return it->second.IsHolding<std::string>() ? it->second.UncheckedGet<std::string>() : std::string();
+    };
+    const TfToken sourceName(text(HdRenderVarSchemaTokens->sourceName));
+    const TfToken sourceType(text(HdRenderVarSchemaTokens->sourceType));
+    const TfToken dataType(text(HdRenderVarSchemaTokens->dataType));
+    if (sourceName == HdAovTokens->color) {
+        mOutput = renderDelegate->scene().createRenderOutput(prefix + sourceName.GetString());
+        if (mOutput.isNull()) return;
+        renderDelegate->scene().beginUpdate();
+        mOutput.setAsBeauty();
+        mOutput.setFileName(fileName);
+    } else {
+        VtDictionary settings;
+        for (const auto& entry : renderVar) settings[entry.first.GetString()] = entry.second;
+        buildOutputs(sourceName, sourceType, getFormatForAov(sourceName, sourceType, dataType), settings,
+                     fileName, renderDelegate, prefix);
+    }
+    mOutput.setDeep();
 }
 
 // create mOutput, if needed, and configure it for the given AOV name and settings
@@ -209,9 +263,8 @@ HdMoonray_RenderVar::buildOutputs(const TfToken& sourceName,
 
     // fill in the RenderOutput settings based on the AOV name
     // this is a default that can be overridden by the aovSettings dictionary
-    if (sourceType == HdAovTokens->primvars || 
-        sourceType == HdMoonrayTokens->raw || 
-        sourceType.IsEmpty()) {
+    const TfToken type = plainType(sourceType);
+    if (type.IsEmpty()) {
 
         // there are several special cases...
         if (sourceName == HdAovTokens->primId) {
@@ -234,18 +287,24 @@ HdMoonray_RenderVar::buildOutputs(const TfToken& sourceName,
                     mExtraOutputs.push_back(extra);
                 }
             }
-        } else if (sourceName == HdMoonrayTokens->cryptomatte) {
+        } else if (cryptomatteLayer(sourceName) >= 0) {
         
             // cryptomatte requires a primvar output as well as the main cryptomatte output
-            std::string deepIdName = renderDelegate->options().getDeepIdAttrName();
-            if (deepIdName.empty()) deepIdName = "cryptoId";
+            const std::string deepIdName = renderDelegate->options().getDeepIdAttrName();
+            auto& variables = renderDelegate->acquireSceneContext().getSceneVariables();
+            if (variables.get(variables.sDeepIDAttributeNames).empty()) {
+                UpdateGuard guard(variables);
+                variables.set(variables.sDeepIDAttributeNames, scene_rdl2::rdl2::StringVector{deepIdName});
+            }
+            renderDelegate->setCryptomatte();
             MoonrayOutput dummyOutput = renderDelegate->scene().createRenderOutput(prefix + "cryptomatte_primvar");
             if (dummyOutput.isValid()) {
                 dummyOutput.setAsPrimvar(deepIdName, HdFormatFloat32);
+                dummyOutput.setFileName(fileName);
                 mExtraOutputs.push_back(dummyOutput);
             }
 
-            mOutput.setAsCryptomatte();
+            mOutput.setAsCryptomatte(cryptomatteLayer(sourceName));
 
         } else if (sourceName == HdAovTokens->depth || sourceName == HdAovTokens->cameraDepth) {
 
@@ -265,13 +324,16 @@ HdMoonray_RenderVar::buildOutputs(const TfToken& sourceName,
             mOutput.setAsPrimvar(sourceName.GetString(), targetFormat);
         }
 
-    } else if (sourceType == HdAovTokens->lpe) {
+    } else if (type == HdMoonrayTokens->lpe) {
 
         mOutput.setAsLpe(sourceName.GetString());
 
-    } else if (sourceType == HdAovTokens->shader) {
-        
+    } else if (type == HdMoonrayTokens->shader) {
+
         mOutput.setAsShader(sourceName.GetString());
+
+    } else {
+        Logger::error("Render variable ", sourceName, " has the unknown source type ", sourceType);
     }
     
     mOutput.setFileName(fileName);

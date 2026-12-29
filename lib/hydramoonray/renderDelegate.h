@@ -12,6 +12,9 @@
 #include <pxr/imaging/hd/renderDelegate.h>
 
 #include <atomic>
+#include <map>
+#include <mutex>
+#include <string>
 
 namespace hdMoonray {
 
@@ -77,6 +80,11 @@ public:
 
     MoonrayScene& scene() { return mScene; }
     Options& options() { return mOptions; }
+
+    /// The name behind a Cryptomatte id, for the manifest. From any thread.
+    void addCryptomatteName(const std::string& name, float id);
+    /// A picture has Cryptomatte, so images need its metadata
+    void setCryptomatte() { mCryptomatte = true; }
     Renderer& renderer() { return *mScene.renderer(); }
 
     /// call through to scene
@@ -125,6 +133,11 @@ private:
     ColorManagement mColorManagement;
     MoonrayScene mScene;
     Options mOptions;
+
+    void addCryptomatteStats(pxr::VtDictionary& stats) const;
+    std::atomic<bool> mCryptomatte{false};
+    mutable std::mutex mCryptomatteMutex;
+    std::map<std::string, float> mCryptomatteNames;
    
     RenderSettings mRenderSettings;
     pxr::HdRenderSettingsMap mBufferedSceneScaleSettings;

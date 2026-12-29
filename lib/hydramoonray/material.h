@@ -37,6 +37,9 @@ public:
                         pxr::HdSceneDelegate* sceneDelegate,
                         bool volume = false);
 
+    /// True once any geometry uses this material
+    bool assigned() const { return mAssigned; }
+
 private:
 
     MoonrayObject getSurface(HdMoonray_RenderDelegate&, pxr::HdSceneDelegate*);

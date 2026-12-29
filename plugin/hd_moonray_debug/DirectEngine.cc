@@ -23,7 +23,7 @@ namespace {
 constexpr std::chrono::milliseconds sRedrawTime(15);
 // A frame has this long to show its first picture before the next edit replaces it. Without it
 // nothing would be shown while a value is dragged quickly.
-constexpr std::chrono::milliseconds sFirstPictureTime(100);
+constexpr std::chrono::milliseconds sFirstPictureTime(500);
 constexpr std::chrono::milliseconds sPollTime(10);
 
 std::mutex gEngineMutex;            // creation and shutdown

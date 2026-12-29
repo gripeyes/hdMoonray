@@ -168,7 +168,7 @@ ArrasSettings::addDescriptors(HdRenderSettingDescriptorList& descriptorList) con
         { "Remote Hosts",            Tokens->remoteHosts,          VtValue(hosts > 0 ? hosts : 5) },
         { "Local Reserved Cores",    Tokens->localReservedCores,   VtValue(getEnv("HDMOONRAY_LOCAL_RESERVED_CORES",1))},
         { "Log Level(1-5)",          Tokens->logLevel,             VtValue(getEnv("HDMOONRAY_LOGLEVEL", 1)) },
-        { "Max FPS",                 Tokens->maxFps,               VtValue(getEnv("HDMOONRAY_MAX_FPS", 12.0f)) },
+        { "Max FPS",                 Tokens->maxFps,               VtValue(getEnv("HDMOONRAY_MAX_FPS", 24.0f)) },
         { "Maximum connect retries", Tokens->maxConnectRetries,    VtValue(getEnv("HDMOONRAY_MAX_CONNECT_RETRIES",2)) },
         { "Enable Denoising",        Tokens->enableDenoise,        VtValue(getEnv("HDMOONRAY_ENABLE_DENOISE",false)) },
         { "Enable OIDN",             Tokens->enableOIDN,           VtValue(getEnv("HDMOONRAY_ENABLE_DENOISE_OIDN",false)) },

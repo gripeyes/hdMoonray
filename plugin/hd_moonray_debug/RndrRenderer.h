@@ -3,16 +3,18 @@
 
 #pragma once
 
+#include "DirectEngine.h"
+
 #include <hydramoonray/Renderer.h>
 
-namespace moonray { namespace rndr {
-class RenderContext;
-class RenderOptions;
-}}
 #include <scene_rdl2/common/fb_util/FbTypes.h>
+
+#include <atomic>
+#include <string>
 
 namespace hdMoonray {
 
+/// Renders inside the host application, without Arras. The DirectEngine does the work.
 class RndrRenderer : public Renderer
 {
 public:
@@ -22,7 +24,8 @@ public:
 
     void beginUpdate() override;
     void endUpdate() override;
-    bool isUpdateActive() const override { return mUpdateActive; }
+    void suspendUpdate() override;
+    bool isUpdateActive() const override { return mEditing || mPending; }
 
     void pause() override;
     void resume() override;
@@ -31,38 +34,34 @@ public:
     float getProgress() const override;
     float getElapsedSeconds() const override;
     bool isFrameComplete() const override;
+    bool hasFailed() const override;
 
     bool allocate(MoonrayOutput, PixelData&, const PixelSize&) override;
     bool resolve(MoonrayOutput, PixelData&,bool force=false) override;
     void deallocate(MoonrayOutput, PixelData&) override;
 
     void applySettings(const RenderSettings&) override;
-    void setExecMode(std::string mode);
+    void setExecMode(const std::string& mode);
 
     void invalidateAllTextureResources() override;
     void restartRenderer() override;
-    
+
 private:
-    std::unique_ptr<moonray::rndr::RenderOptions> mRenderOptions;
-    std::unique_ptr<moonray::rndr::RenderContext> mRenderContext;
+    using State = DirectEngine::Session::State;
 
-    bool mUpdateActive = true;
+    std::shared_ptr<DirectEngine::Session> mSession;
+
+    std::atomic<bool> mEditing{true};   // between beginUpdate() and endUpdate()
+    bool mPending = true;               // edited, but no frame has been asked for yet
     bool mPaused = false;
-    mutable bool mFrameComplete = false;
-    bool mFailure = false;
-    bool mResized = true;
-    mutable std::mutex mMutex;
     std::string mExecMode = "auto";
-    
-    int renderOutputIndex(scene_rdl2::rdl2::RenderOutput*) const;
-    scene_rdl2::fb_util::RenderBuffer renderBuffer;
-    scene_rdl2::fb_util::RenderBuffer beautyBuffer;
-    scene_rdl2::fb_util::HeatMapBuffer heatMapBuffer;
-    scene_rdl2::fb_util::FloatBuffer weightBuffer;
-    scene_rdl2::fb_util::RenderBuffer renderBufferOdd;
 
-    
-    void stopFrame() const;
+    scene_rdl2::fb_util::RenderBuffer mRenderBuffer;
+    scene_rdl2::fb_util::RenderBuffer mPrimaryAovBuffer;
+    scene_rdl2::fb_util::RenderBuffer mBeautyBuffer;
+    scene_rdl2::fb_util::HeatMapBuffer mHeatMapBuffer;
+    scene_rdl2::fb_util::FloatBuffer mWeightBuffer;
+    scene_rdl2::fb_util::RenderBuffer mRenderBufferOdd;
 };
 
 }

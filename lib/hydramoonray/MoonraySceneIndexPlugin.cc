@@ -105,12 +105,15 @@ TF_REGISTRY_FUNCTION_WITH_TAG(HdSceneIndexPlugin, MoonraySceneIndexPlugin)
             HdPrimTypeTokens->capsule, toMesh,
             HdPrimTypeTokens->plane, toMesh);
 
-    HdSceneIndexPluginRegistry::GetInstance().RegisterSceneIndexForRenderer(
-        "Moonray",
-        _tokens->sceneIndexPluginName,
-        inputArgs,
-        insertionPhase,
-        HdSceneIndexPluginRegistry::InsertionOrderAtStart);
+    // The display names of the renderers in their plugInfo.json files
+    for (const char* renderer : {"Moonray", "Moonray (debug)"}) {
+        HdSceneIndexPluginRegistry::GetInstance().RegisterSceneIndexForRenderer(
+            renderer,
+            _tokens->sceneIndexPluginName,
+            inputArgs,
+            insertionPhase,
+            HdSceneIndexPluginRegistry::InsertionOrderAtStart);
+    }
 }
 
 HdSceneIndexBaseRefPtr

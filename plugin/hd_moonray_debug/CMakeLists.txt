@@ -14,6 +14,7 @@ set_target_properties(${component} PROPERTIES PREFIX "")
 
 target_sources(${component}
     PRIVATE
+        DirectEngine.cc
         RndrRenderer.cc
         RendererPlugin.cc
 )

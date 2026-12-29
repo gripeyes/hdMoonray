@@ -19,17 +19,11 @@
 #include "pxr/base/gf/frustum.h"
 #include "pxr/base/gf/camera.h"
 
-#include <atomic>
-
 // define this to avoid switching the identity of the perspective camera
 // (see HDM-95/HDM-351)
 #define DONT_SWITCH_PERSPECTIVE_CAMERA
 
 using namespace pxr;
-
-namespace {
-    std::atomic<const hdMoonray::HdMoonray_Camera*> pCamera{nullptr};
-}
 
 namespace hdMoonray {
 
@@ -86,7 +80,7 @@ HdMoonray_Camera::Sync(HdSceneDelegate* sceneDelegate,
         mClass = newClass;
         mMoonrayCamera = MoonrayObject();
         mOverrides.clear();
-        if (this == pCamera) pCamera = nullptr; // so that the new object gets used
+        if (this == renderDelegate.scene().activeCamera) renderDelegate.scene().activeCamera = nullptr; // so that the new object gets used
     } else if (mMoonrayCamera.isValid()) {
         updateCamera(sceneDelegate, renderDelegate, bits);
     }
@@ -300,14 +294,15 @@ HdMoonray_Camera::setAsPrimaryCamera(HdMoonray_RenderDelegate& renderDelegate, d
     }
 
     MoonrayObject cameraToUse;
+    auto& activeCamera = renderDelegate.scene().activeCamera;
 
 #ifdef DONT_SWITCH_PERSPECTIVE_CAMERA // see HDM-351
     if (mClass == HdMoonrayTokens->PerspectiveCamera) {
         // update single perspective camera in-place
-        if (this == pCamera) {
+        if (this == activeCamera) {
             if (not mXformChanged && not mProjChanged && not mParamsChanged) return;
         } else {
-            pCamera = this;
+            activeCamera = this;
         }
         MoonrayObject primary = cameraToUse = renderDelegate.scene().primaryCamera();
         UpdateGuard guard(renderDelegate, primary);
@@ -319,8 +314,8 @@ HdMoonray_Camera::setAsPrimaryCamera(HdMoonray_RenderDelegate& renderDelegate, d
 
 #endif // DONT_SWITCH_PERSPECTIVE_CAMERA
     {
-        if (this == pCamera) return;
-        pCamera = this;
+        if (this == activeCamera) return;
+        activeCamera = this;
         cameraToUse = mMoonrayCamera.sceneObjectAs<rdl2::Camera>();
     }
     rdl2::SceneVariables& wsv(renderDelegate.acquireSceneContext().getSceneVariables());
@@ -331,7 +326,8 @@ HdMoonray_Camera::setAsPrimaryCamera(HdMoonray_RenderDelegate& renderDelegate, d
 void
 HdMoonray_Camera::Finalize(HdRenderParam *renderParam)
 {
-    if (this == pCamera) pCamera = nullptr;
+    auto& activeCamera = HdMoonray_RenderDelegate::get(renderParam).scene().activeCamera;
+    if (this == activeCamera) activeCamera = nullptr;
     HdCamera::Finalize(renderParam);
 }
 

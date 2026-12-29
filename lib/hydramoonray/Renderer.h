@@ -39,6 +39,9 @@ public:
     virtual void beginUpdate()=0;
     /// Start rendering the new version. For remote this transmits the deltas.
     virtual void endUpdate()=0;
+    /// Edits are finished for now, but there is nothing to render, for example without a camera.
+    /// Renderers that share one engine can then continue with another viewport.
+    virtual void suspendUpdate() {}
     /// True if beginUpdate() has been called and endUpdate() not called yet
     virtual bool isUpdateActive() const=0;
 

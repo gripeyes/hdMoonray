@@ -154,6 +154,10 @@ useMaterialXFileColorSpace(const TfToken& identifier)
            id.find("ND_hextiledimage_") == 0;
 }
 
+} // namespace
+
+namespace hdMoonray {
+
 TfToken
 materialXFileColorSpace(const HdMaterialSchema& material,
                         const SdfPath& materialId,
@@ -210,6 +214,10 @@ materialXFileColorSpace(const HdMaterialSchema& material,
     }
     return {};
 }
+
+} // namespace hdMoonray
+
+namespace {
 
 // construct a Moonray shader SceneObject from a HdMaterialNode, and set its parameters
 MoonrayObject

@@ -471,7 +471,8 @@ HdMoonray_GeometryBase::setVec3fPrimvarMb(HdSceneDelegate* sceneDelegate,
         VtArray<GfVec3f> firstSample = pointSamples.Resample(firstSampleTime);
         VtArray<GfVec3f> secondSample = pointSamples.Resample(secondSampleTime);
 
-        if (firstSample.size() != secondSample.size()) {
+        // Equal samples are no motion
+        if (firstSample.size() != secondSample.size() || firstSample == secondSample) {
             setVec3fPrimvar(mGeometry, rdlName_0, hydraName, value);
             mGeometry.setToDefault(rdlName_1);
             return;

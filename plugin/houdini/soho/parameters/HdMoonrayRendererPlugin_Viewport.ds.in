@@ -190,7 +190,7 @@
         label       "Max Volume Depth"
         type        integer
         size        1
-        default     { 5 }
+        default     { 1 }
         range       { 0! 20 }
         help        "Maximum ray depth for volume rays"
         parmtag     { "uiscope" "viewport" }

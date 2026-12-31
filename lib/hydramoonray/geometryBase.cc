@@ -10,6 +10,7 @@
 #include "ValueConverter.h"
 #include "tokens.h"
 
+#include <algorithm>
 #include <pxr/imaging/hd/extComputationUtils.h>
 #include <pxr/base/gf/vec2f.h>
 
@@ -115,8 +116,11 @@ HdMoonray_GeometryBase::syncAttributes(HdSceneDelegate* sceneDelegate,
         HdTimeSampleArray<GfMatrix4d, 4> sampledXforms;
         std::pair<float, float> sampleInterval = renderDelegate.scene().getTimeSamplingInterval();
         sceneDelegate->SampleTransform(id, sampleInterval.first, sampleInterval.second, &sampledXforms);
-        // if there's only one sample, it should match the cached value
-        if (sampledXforms.count <= 1) {
+        // if there's only one sample, it should match the cached value.
+        // Houdini may send a still object twice. That is no motion, which costs time and memory.
+        if (sampledXforms.count <= 1 ||
+            std::all_of(&sampledXforms.values[1], &sampledXforms.values[0] + sampledXforms.count,
+                        [&](const GfMatrix4d& m) { return m == sampledXforms.values[0]; })) {
             mGeometry.set("node_xform",sampledXforms.values[0]);
         } else {
             // first and last samples will be sample interval boundaries

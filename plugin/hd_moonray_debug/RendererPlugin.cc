@@ -4,6 +4,7 @@
 #include "RndrRenderer.h"
 #include <hydramoonray/NullRenderer.h>
 #include <hydramoonray/renderDelegate.h>
+#include <moonray/rendering/rndr/rndr.h>
 #include <pxr/imaging/hd/rendererPlugin.h>
 #include <pxr/imaging/hd/rendererPluginRegistry.h>
 
@@ -31,6 +32,8 @@ public:
         }
 
         uint32_t threads = hdMoonray::RenderSettings::staticThreads(settings);
+        // husk names its stage and runs in a process of its own. Its frames wait for the GPU programs.
+        moonray::rndr::setDrawWhilePreparing(settings.find(pxr::TfToken("usdFilename")) == settings.end());
         return new hdMoonray::HdMoonray_RenderDelegate(new hdMoonray::RndrRenderer(threads),settings);
     }
 

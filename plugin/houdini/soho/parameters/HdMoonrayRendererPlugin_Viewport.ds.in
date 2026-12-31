@@ -24,9 +24,10 @@
         type        string
         size        1
         default     { "auto" }
-        help        "Where MoonRay traces rays. GPU also uses the CPU for shading. Auto uses Render On in Render Settings, or the CPU if that is not set."
+        help        "Where MoonRay traces rays. GPU (Metal) draws on the GPU alone and uses GPU + CPU for scenes it cannot draw. GPU + CPU shades on the CPU. Auto uses Render On in Render Settings, or the CPU if that is not set."
         menu {
             "auto"          "Auto"
+            "metal"         "GPU (Metal)"
             "xpu"           "GPU + CPU (XPU)"
             "vectorized"    "CPU (Vectorized)"
             "scalar"        "CPU (Scalar, for debugging)"

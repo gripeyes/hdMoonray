@@ -125,13 +125,18 @@ HdMoonray_Material::assign(MoonrayAssignment& assignment,
         }
 
         assignment.material = mtlPrim->getSurface(renderDelegate, sceneDelegate);
-        if (assignment.material.isNull() && !forVolume) assignment.material = renderDelegate.scene().errorMaterial();
         assignment.displacement = mtlPrim->getDisplacement(renderDelegate, sceneDelegate);
         assignment.volumeShader = mtlPrim->getVolumeShader(renderDelegate, sceneDelegate);
+        // A closed mesh with only a volume shader bounds that volume and has no surface of its own
+        if (assignment.material.isNull() && assignment.volumeShader.isNull() && !forVolume) {
+            assignment.material = renderDelegate.scene().errorMaterial();
+        }
         mtlPrim->mAssigned = true;
     }
     // fill in defaults for any missing terminals
-    if (assignment.material.isNull() && !forVolume) assignment.material = renderDelegate.scene().defaultMaterial();
+    if (assignment.material.isNull() && assignment.volumeShader.isNull() && !forVolume) {
+        assignment.material = renderDelegate.scene().defaultMaterial();
+    }
     if (assignment.volumeShader.isNull() && forVolume) assignment.volumeShader = renderDelegate.scene().defaultVolumeShader();
 }
 

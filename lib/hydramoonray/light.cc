@@ -513,7 +513,10 @@ HdMoonray_Light::syncParams(const SdfPath& id,
                     val = sceneDelegate->GetLightParamValue(id, HdLightTokens->colorTemperature);
                     if (val.IsHolding<float>()) {
                         const float temperature = val.UncheckedGet<float>();
-                        if (moonrayLightOptionEnabled(id, sceneDelegate, "physical_temperature")) {
+                        // The blackbody tint is the same as in USD and Karma. Only an explicit
+                        // "off" brings back the older approximation below.
+                        const VtValue physical = getMoonrayLightParam(id, sceneDelegate, "physical_temperature");
+                        if (!physical.IsHolding<bool>() || physical.UncheckedGet<bool>()) {
                             static const TfToken linearRec709("lin_rec709");
                             GfVec3f tint = colorManagement.toWorkingSpace(
                                 physicalTemperatureRGB(temperature), linearRec709);
@@ -525,10 +528,7 @@ HdMoonray_Light::syncParams(const SdfPath& id,
                             continue;
                         }
 
-                        // This was originally using the function UsdLuxBlackbodyTemperatureAsRgb
-                        // to do the conversion.   However there was a noticeable difference in the color
-                        // compared to the Karma renderer.   To better match this we use the algorithm
-                        // from the following site:
+                        // An approximation of the sRGB values of a screen, paler than Karma:
                         // https://tannerhelland.com/2012/09/18/convert-temperature-rgb-algorithm-code.html
                         GfVec3f  tempRgb = colorTemperatureToRGB(temperature);
                         color[0] *= tempRgb[0];

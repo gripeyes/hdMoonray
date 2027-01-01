@@ -233,13 +233,15 @@ void testTemperature(HdMoonray_RenderDelegate& renderer, LightParams& params)
     const auto temperature = HdLightTokens->colorTemperature;
     params.values = {{HdLightTokens->color, VtValue(authoredColor)},
                      {HdLightTokens->enableColorTemperature, VtValue(true)},
-                     {temperature, VtValue(kelvin)}};
+                     {temperature, VtValue(kelvin)},
+                     {physical, VtValue(false)}};
 
     sync(renderer, params, light, light.GetInitialDirtyBitsMask());
     const auto& object = getLight(renderer, id, "RectLight");
     const auto legacy = object.get<rdl2::Rgb>("color");
     const GfVec3f workingColor = renderer.colorManagement().toWorkingSpace(authoredColor);
-    params.values[physical] = VtValue(true);
+    // The blackbody tint is the default
+    params.values.erase(physical);
     for (const float physicalKelvin : {kelvin, 1000.0f}) {
         params.values[temperature] = VtValue(physicalKelvin);
         sync(renderer, params, light);
@@ -251,7 +253,7 @@ void testTemperature(HdMoonray_RenderDelegate& renderer, LightParams& params)
         checkColor(object.get<rdl2::Rgb>("color"), GfCompMult(workingColor, tint), "physical tint missing");
     }
 
-    params.values.erase(physical);
+    params.values[physical] = VtValue(false);
     params.values[temperature] = VtValue(kelvin);
     sync(renderer, params, light);
     checkColor(object.get<rdl2::Rgb>("color"), GfVec3f(legacy.r, legacy.g, legacy.b),
